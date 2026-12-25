@@ -185,6 +185,7 @@ function renderHits() {
         <div class="meta">${esc(c.broadcaster_name)}${c.game ? " · " + esc(c.game) : ""} · ${ago(c.created_at)}${c.creator_name ? " · geclippt von " + esc(c.creator_name) : ""}</div>
         <div class="why">${esc(v2.grund)}${v2.gesehen ? ` <span class="seen" title="Das hat Sonnet vom Clip gesehen">👁 ${esc(v2.gesehen)}</span>` : ""}</div>
         ${v2.tiktok_idee ? `<div class="idea">💡 ${esc(v2.tiktok_idee)}</div>` : ""}
+        ${cutLine(v2.schnitt)}
         ${ttLine(h)}
         <div class="foot">
           <span class="pre" title="Vorfilter">Vorfilter: ${esc(v1.grund)}</span>
@@ -201,6 +202,15 @@ function renderHits() {
 const TT_LABEL = { wartet: "⏳ wartet", laedt: "⬇️ lädt Clip", schneidet: "✂️ schneidet", hochladen: "⬆️ lädt hoch",
   im_postfach: "✅ im TikTok-Postfach", hochgeladen: "✅ hochgeladen", gepostet: "✅ gepostet",
   gepostet_privat: "🔒 gepostet (Nur ich)", fehler: "⚠️ Fehler" };
+
+// eigener Schnitt aus dem Stream: der wird statt des Clips gepostet
+function cutLine(c) {
+  if (!c || !/^\d+$/.test(c.video_id || "")) return "";
+  const len = Math.round(c.end_s - c.start_s), t = Math.floor(c.start_s);
+  const ts = `${Math.floor(t / 3600)}h${Math.floor((t % 3600) / 60)}m${t % 60}s`;
+  return `<div class="cut">✂ Gepostet wird ein eigener Schnitt aus dem Stream (${Math.floor(len / 60)}:${String(len % 60).padStart(2, "0")}) ·
+    <a href="https://www.twitch.tv/videos/${c.video_id}?t=${ts}" target="_blank" rel="noopener">im VOD ansehen</a></div>`;
+}
 
 function ttLine(h) {
   const j = h.tiktok;

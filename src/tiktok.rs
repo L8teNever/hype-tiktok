@@ -389,8 +389,25 @@ async fn process(app: &App, clip: &crate::twitch::Clip) -> anyhow::Result<(Strin
     let src = dir.join(format!("{id}.src.mp4"));
     let out = dir.join(format!("{id}.tiktok.mp4"));
     let res = async {
-        set_job(app, &clip.id, "laedt", "Clip wird heruntergeladen");
-        download_clip(app, &clip.url, &src).await?;
+        // hat Sonnet einen eigenen Schnitt aus dem Stream gewählt, wird der gepostet – sonst der Clip
+        let schnitt = {
+            let st = app.state.lock().unwrap();
+            st.hits.iter().find(|h| h.clip.id == clip.id).and_then(|h| h.stage2.as_ref()).and_then(|v| v.schnitt.clone())
+        };
+        let mut from_vod = false;
+        let wanted_cut = schnitt.is_some();
+        if let Some(c) = schnitt {
+            set_job(app, &clip.id, "laedt", &format!("Schnitt aus dem Stream wird geladen ({})", crate::video::fmt_len(c.end_s - c.start_s)));
+            match download_vod(app, &c.video_id, c.start_s, c.end_s, &src, None).await {
+                Ok(()) => from_vod = true,
+                Err(e) => tracing::warn!("Schnitt für {} nicht ladbar, nehme den Clip: {e}", clip.id),
+            }
+        }
+        if !from_vod {
+            let msg = if wanted_cut { "Schnitt nicht verfügbar, Clip wird genommen" } else { "Clip wird heruntergeladen" };
+            set_job(app, &clip.id, "laedt", msg);
+            download_clip(app, &clip.url, &src).await?;
+        }
         set_job(app, &clip.id, "schneidet", "wird ins Hochformat gebracht");
         render(app, &src, &out, &clip.broadcaster_name).await?;
         if crate::tiktok_web::connected(app) {
@@ -437,6 +454,25 @@ pub async fn download_clip(app: &App, url: &str, dest: &FsPath) -> anyhow::Resul
         .arg("--")
         .arg(url);
     run_cmd(cmd, "yt-dlp", 300).await?;
+    if !dest.exists() {
+        anyhow::bail!("yt-dlp hat keine Datei geschrieben");
+    }
+    Ok(())
+}
+
+/// Ausschnitt aus einer Stream-Aufzeichnung (VOD) laden; `max_h` begrenzt die Auflösung (zum Ansehen reicht 480p)
+pub async fn download_vod(app: &App, video_id: &str, from: f64, to: f64, dest: &FsPath, max_h: Option<u32>) -> anyhow::Result<()> {
+    if !crate::video::valid_video_id(video_id) || !(from >= 0.0 && to > from) {
+        anyhow::bail!("ungültiger Stream-Ausschnitt");
+    }
+    let format = max_h.map(|h| format!("best[height<={h}]/best")).unwrap_or_else(|| "best".into());
+    let mut cmd = tokio::process::Command::new(YTDLP.get().unwrap_or(&app.cfg.ytdlp_bin));
+    cmd.args(["--no-playlist", "--no-progress", "-q", "--no-warnings", "--force-overwrites", "-f", &format])
+        .args(["--download-sections", &format!("*{from:.0}-{to:.0}"), "-o"])
+        .arg(dest)
+        .arg("--")
+        .arg(format!("https://www.twitch.tv/videos/{video_id}"));
+    run_cmd(cmd, "yt-dlp (Stream)", 600).await?;
     if !dest.exists() {
         anyhow::bail!("yt-dlp hat keine Datei geschrieben");
     }

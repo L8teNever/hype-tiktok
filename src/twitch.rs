@@ -35,6 +35,12 @@ pub struct Clip {
     pub thumbnail_url: String,
     #[serde(default)]
     pub duration: f64,
+    /// Stream-Aufzeichnung (VOD), aus der der Clip stammt – leer, wenn es keine gibt
+    #[serde(default)]
+    pub video_id: String,
+    /// ungefähre Stelle im VOD in Sekunden (gemessen: eher das Ende des Clips als der Anfang)
+    #[serde(default)]
+    pub vod_offset: Option<f64>,
     /// wie viele andere Clips desselben Kanals ±2 Minuten drumherum entstanden sind (von uns berechnet)
     #[serde(default)]
     pub burst: u32,

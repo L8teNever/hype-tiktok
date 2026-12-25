@@ -65,6 +65,8 @@ main { max-width: 1200px; margin: 0 auto; padding: 16px 20px 60px; }
 .hit h3 a:hover { text-decoration: underline; }
 .hit .meta { font-size: 13px; color: var(--muted); }
 .hit .why { font-size: 14px; }
+.hit .cut { font-size: 13px; color: var(--muted); margin-top: 6px; }
+.hit .cut a { color: inherit; text-decoration: underline; }
 .hit .why .seen { font-size: 12px; color: var(--muted, #8a8f98); white-space: nowrap; }
 .hit .idea { font-size: 14px; background: #101a1f; border-left: 3px solid var(--accent2); padding: 6px 10px; border-radius: 4px; }
 .hit .foot { margin-top: auto; display: flex; gap: 8px; justify-content: space-between; align-items: center; }

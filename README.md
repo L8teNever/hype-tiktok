@@ -17,6 +17,11 @@ Claude-Abo (Pro/Max) an, es wird kein API-Key gebraucht.
 > Moment (±2 Min.) ebenfalls geclippt haben. Für Sonnet lädt der Server den Clip (yt-dlp), baut daraus eine Bildtafel
 > (3×3 Bilder mit Zeitstempel, ffmpeg) und schreibt den Ton lokal mit whisper.cpp (Modell „base“) ab. Klappt das nicht,
 > gibt es als Rückfall das Vorschaubild. Auf der Karte steht, was Sonnet gesehen hat (👁 „9 Bilder + Ton“).
+>
+> **Mehr ansehen + selbst schneiden:** Wirkt der Clip abgeschnitten, kann Sonnet einmal „mehr sehen“ anfordern. Dann lädt
+> der Server aus dem VOD ca. 1 Min. vor bis 2 Min. nach dem Clip (16 Bilder + Ton mit Zeitmarken). Sonnet bewertet neu und
+> wählt den besten Bereich (5–180 s). Dieser Schnitt steht auf der Karte (✂) und wird statt des Clips hochgeladen.
+> Ohne VOD (gelöscht, Sub-only) bleibt es beim Clip.
 > Sonnet läuft dabei im Ordner `work/pruefung/<clip>/` und darf nur dort lesen (Read-Tool).
 > Achtung: Clips tragen oft einfach den Stream-Titel, und frische Clips haben kaum Views.
 

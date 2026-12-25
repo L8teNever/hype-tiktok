@@ -12,6 +12,10 @@
   dann darf es nur dort lesen – nie `--allowedTools Read` pauschal setzen, sonst liest es auch Tokens), Antwort strikt als JSON.
 - `video.rs`: Clip für Sonnet aufbereiten (yt-dlp → Bildtafel 3×3 per ffmpeg → Ton per whisper.cpp), Rückfall Vorschaubild,
   Ordner `work/pruefung/<id>/` wird danach gelöscht. Testen: `WHISPER_BIN`/`WHISPER_MODEL` setzen, `YTDLP_BIN`-Stub.
+  2. Blick: Sonnet darf `mehr_sehen` (nur einmal) → `inspect_vod` lädt VOD-Fenster (−60 s/+120 s um `vod_offset`,
+  Offset nur ±30 s genau), Antwort `schnitt{von_s,bis_s}` relativ zum Fenster → `parse_cut` prüft (5–180 s, im Fenster)
+  → `Verdict.schnitt` (absolute VOD-Sekunden). Worker lädt dann den Abschnitt (`download_vod`), Rückfall Clip.
+  `schnitt`/`gesehen` vom Modell werden verworfen, nur Code setzt sie. video_id nur Ziffern.
 - Testen ohne Login/Twitch: `CLAUDE_BIN` auf ein Fake-Skript, `TWITCH_API_URL`/`TWITCH_AUTH_URL` auf einen lokalen Stub;
   TikTok: `TIKTOK_API_URL`/`TIKTOK_AUTH_URL` auf einen Stub, `YTDLP_BIN` auf ein Skript, das eine Beispiel-MP4 kopiert.
 - TikTok-API kann nur Entwürfe (inbox, max. 5 ungepostete/24 h), keine Beschreibung. Direkt gepostet wird nur im
