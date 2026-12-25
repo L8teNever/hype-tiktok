@@ -475,9 +475,11 @@ pub struct Quelle {
     pub zeiten_ok: bool,
 }
 
-fn bild_von(app: &App, clip_id: &str) -> crate::bild::Bild {
+/// Sonnets Bild für diese Quelle: passen die Wechsel-Zeiten nicht (Schnitt gewollt, Clip geladen) → nur das Start-Layout
+fn bild_von(app: &App, clip_id: &str, q: &Quelle) -> crate::bild::Bild {
     let st = app.state.lock().unwrap();
-    st.hits.iter().find(|h| h.clip.id == clip_id).and_then(|h| h.stage2.as_ref()).and_then(|v| v.bild.clone()).unwrap_or_default()
+    let b = st.hits.iter().find(|h| h.clip.id == clip_id).and_then(|h| h.stage2.as_ref()).and_then(|v| v.bild.clone()).unwrap_or_default();
+    if q.zeiten_ok { b } else { b.bei(0.0) }
 }
 
 /// Video laden (Sonnets Schnitt aus dem Stream, sonst der Clip) und ins Hochformat bringen – für Upload und Video-Vorschau.
@@ -491,7 +493,7 @@ pub async fn fetch_and_render(
 ) -> anyhow::Result<()> {
     let q = fetch_source(app, clip, src, out, report).await?;
     report("schneidet", "wird ins Hochformat gebracht");
-    let res = render(app, src, out, &clip.broadcaster_name, &bild_von(app, &clip.id), &q).await;
+    let res = render(app, src, out, &clip.broadcaster_name, &bild_von(app, &clip.id, &q), &q).await;
     res
 }
 
@@ -545,7 +547,7 @@ async fn endkontrolle(
 ) -> anyhow::Result<Option<String>> {
     // zeigt das Video nur den Ausschnitt, ändert ein anderes Layout nichts
     let aus_fest = q.aus.as_ref().is_some_and(|a| a.zeiten.is_empty());
-    let mut bild = bild_von(app, &clip.id);
+    let mut bild = bild_von(app, &clip.id, q);
     for runde in 0..2 {
         report("schneidet", if runde == 0 { "wird ins Hochformat gebracht" } else { "wird nach Opus' Vorschlag neu gerendert" });
         render(app, src, out, &clip.broadcaster_name, &bild, q).await?;
@@ -649,14 +651,6 @@ async fn render(
     bild: &crate::bild::Bild,
     q: &Quelle,
 ) -> anyhow::Result<()> {
-    // Wechsel-Zeiten passen nicht zur Quelle → nur das Start-Layout
-    let ohne;
-    let bild = if q.zeiten_ok || bild.wechsel.is_empty() {
-        bild
-    } else {
-        ohne = bild.bei(0.0);
-        &ohne
-    };
     // eigene Untertitel im Stream → unsere weglassen (Piepen bleibt); Hook oben am Anfang, wenn eingeschaltet
     let einbl: &[(f64, f64, String)] = if bild.untertitel_im_bild { &[] } else { &q.ton.einbl };
     let hook = if app.state.lock().unwrap().settings.hook { bild.hook.as_str() } else { "" };

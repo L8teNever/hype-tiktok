@@ -3,13 +3,15 @@
 # HELFER=1: PC-Helfer (helfer/, vorher dort cargo build) rechnet Whisper und Video; HELFER=weg: Helfer stirbt vorher → Server rendert selbst, aber ohne Untertitel/Piep (die gibt es nur über den Helfer).
 # Grundlage wie e2e-bild: Twitch-Stub → Fake-Claude (Haiku/Sonnet, Sonnet antwortet mit "bild" im Modellformat)
 # → Standbild → Vorschau-JPEG → Upload im Browser-Modus gegen stub-studio (Nur ich).
-# WECHSEL=1: 10-s-Clip, Sonnet plant „erst nur Cam, ab 5 s geteilt“ → Bilder bei 1,2 s und 7 s (/tmp/e2e-ut-*-7s.jpg).
+# WECHSEL=1: 10-s-Clip, Sonnet plant „erst nur Cam, ab 5 s geteilt“ → Bilder bei 1,2/6/9 s (/tmp/e2e-ut-*-6s.jpg …); 1–8 s nur Facecam sichtbar → dort Ausschnitt.
 # Voraussetzung: cargo build, node + playwright in /opt/tiktok-web, ffmpeg, python3.
 set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 T=$(mktemp -d)
 mkdir -p "$T/data"
-ffmpeg -loglevel error -f lavfi -i testsrc2=size=1920x1080:rate=30 -f lavfi -i sine=frequency=440 -t $([ "${WECHSEL:-0}" = 1 ] && echo 10 || echo 4) -shortest -c:v libx264 -c:a aac "$T/sample.mp4"
+# WECHSEL=1: 1–8 s ist alles außer der Facecam schwarz (automatischer Ausschnitt + Wechsel in einem Graphen)
+SCHWARZ=$([ "${WECHSEL:-0}" = 1 ] && echo "-vf drawbox=x=422:y=0:w=1498:h=1080:color=black:t=fill:enable='between(t,1,8)',drawbox=x=0:y=324:w=422:h=756:color=black:t=fill:enable='between(t,1,8)'")
+ffmpeg -loglevel error -f lavfi -i testsrc2=size=1920x1080:rate=30 -f lavfi -i sine=frequency=440 -t $([ "${WECHSEL:-0}" = 1 ] && echo 10 || echo 4) $SCHWARZ -shortest -c:v libx264 -c:a aac "$T/sample.mp4"
 cat > "$T/ytdlp" <<EOF
 #!/bin/sh
 while [ \$# -gt 0 ]; do [ "\$1" = "-o" ] && { cp "$T/sample.mp4" "\$2"; exit 0; }; shift; done
@@ -102,7 +104,7 @@ for i in $(seq 1 200); do vs=$(curl -s $A/hits/BildClip1/preview/video); case "$
 echo "$vs"
 V=$(ls "$T"/data/work/vorschau/*.mp4 | head -1); cp "$V" /tmp/e2e-ut-$UT.mp4
 ffmpeg -loglevel error -y -ss 1.2 -i "$V" -frames:v 1 /tmp/e2e-ut-$UT.jpg
-[ "${WECHSEL:-0}" = 1 ] && ffmpeg -loglevel error -y -ss 7 -i "$V" -frames:v 1 /tmp/e2e-ut-$UT-7s.jpg
+[ "${WECHSEL:-0}" = 1 ] && for z in 6 9; do ffmpeg -loglevel error -y -ss $z -i "$V" -frames:v 1 /tmp/e2e-ut-$UT-${z}s.jpg; done
 # Untertitel/Zensur nur über den PC-Helfer: ohne ihn rechnet der Server kein Whisper → kein Piep
 PIEP=$([ "$HELFER" = 1 ] && echo 1 || echo 0)
 echo "--- Ton um 1,25 s: Piep erwartet = $PIEP"
