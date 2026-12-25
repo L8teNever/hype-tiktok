@@ -642,7 +642,8 @@ async fn pruefe_gruppe(app: &App, gruppe: Gruppe) {
             Ok(v2) if v2.gleiche_szene.is_some_and(|i| i < nachbarn.len()) => {
                 let d = nachbarn[v2.gleiche_szene.unwrap_or(0)].verweis.clone();
                 tracing::info!("Clip {}: laut Sonnet dieselbe Szene wie Treffer {} – übersprungen", clip.id, d.id);
-                entry.stage2 = Some(v2);
+                // im Verlauf kein ✓ – er wird ja nicht gepostet
+                entry.stage2 = Some(Verdict { interessant: false, bild: None, schnitt: None, tiktok_idee: String::new(), ..v2 });
                 doppelt_merken(&mut app.state.lock().unwrap(), entry, d);
                 app.pruef.lock().unwrap().fehlversuche.remove(&clip.id);
             }
@@ -744,8 +745,13 @@ fn nachbar_treffer(app: &App, clip: &Clip) -> Vec<Nachbar> {
         .filter(|x| x.id != clip.id && crate::moment::nachbar(x, &m))
         .filter_map(|x| {
             let d = crate::moment::abstand(x, &m)?;
-            let grund = st.hits.iter().chain(st.recent.iter()).find(|e| e.clip.id == x.id).and_then(|e| e.stage2.as_ref()).map(|v| v.grund.as_str())?;
-            let grund = crate::abnahme::clean_lehre(grund)?;
+            // im Moment gemerkt (bleibt 2 Tage); ältere Zustände: aus Treffern/Verlauf
+            let grund = if x.grund.is_empty() {
+                let g = st.hits.iter().chain(st.recent.iter()).find(|e| e.clip.id == x.id).and_then(|e| e.stage2.as_ref())?;
+                crate::abnahme::clean_lehre(&g.grund)?
+            } else {
+                crate::abnahme::clean_lehre(&x.grund)?
+            };
             let lage = if d == 0.0 { "direkt angrenzend".to_string() } else if d < 0.0 { format!("{:.0} s davor", -d) } else { format!("{d:.0} s danach") };
             Some((d.abs(), Nachbar { verweis: x.verweis(), text: format!("{lage}, {:.0} s lang: {grund}", x.dauer) }))
         })
@@ -780,7 +786,8 @@ fn eintragen(app: &App, settings: &Settings, entry: Entry) {
                 app.tiktok_wake.notify_one();
             }
         }
-        let m = crate::moment::Moment::mit_schnitt(&entry.clip, hit.stage2.as_ref().and_then(|v| v.schnitt.as_ref()));
+        let mut m = crate::moment::Moment::mit_schnitt(&entry.clip, hit.stage2.as_ref().and_then(|v| v.schnitt.as_ref()));
+        m.grund = hit.stage2.as_ref().and_then(|v| crate::abnahme::clean_lehre(&v.grund)).unwrap_or_default();
         st.momente.push(m);
         st.hits.insert(0, hit);
     }

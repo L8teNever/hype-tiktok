@@ -30,6 +30,9 @@ pub struct Moment {
     /// Erstellzeit (Unix) ≈ Ende des Clips
     pub erstellt: u64,
     pub dauer: f64,
+    /// Sonnets Beschreibung des Treffers (gesäubert) – für Nachbar-Clips, auch wenn der Treffer schon gepostet ist
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub grund: String,
 }
 
 /// Verweis auf den Treffer, zu dem ein Clip doppelt war
@@ -49,6 +52,7 @@ impl Moment {
             vod_ende: if crate::video::has_vod(c) { c.vod_offset } else { None },
             erstellt: parse_rfc3339(&c.created_at).unwrap_or(0),
             dauer: c.duration,
+            grund: String::new(),
         }
     }
 
