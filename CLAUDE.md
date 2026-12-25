@@ -27,7 +27,8 @@
   „geteilt“ (Cam 1080×720 oben, Spiel 1080×1200 unten, wie Twitchs Hochkant-Clips) ist laut Prompt Standard bei Spiel-Clips mit fester Facecam.
   Wie `schnitt`: Modellwert wird in `parse_verdict` entfernt, nur `bild::parse` setzt ihn (Prozent → 0..1, geklemmt, Unsinn → „ganz“).
   Ein Filter (`bild::filter`, nur aus Zahlen gebaut, Text per `textfile`+`expansion=none`) für Upload und Vorschau.
-  Textblock (Kanal + Text) endet bei y 1344; bei „ganz“ beginnt er nie über `GANZ_UNTEN` (Unterkante 16:9-Bild) + Abstand.
+  Textblock (Kanal + Text) endet immer bei y 1344; bei ganz/zoom/Ausschnitt rückt das Bild per `fg_y` nach oben, bis es
+  über dem Text endet (nie über `OBEN_MIN`; zu hohe Bilder liegen mittig, Text dann im Bild). Untertitel-Unterkante knapp darüber (`force_style=MarginV`).
   Vorschau `GET /api/hits/{id}/preview`: Standbild der Clip-Mitte (`work/vorschau/<id>.src.jpg`, sonst Twitch-Vorschaubild) → JPEG.
   Ganzes Video: `POST /api/hits/{id}/preview/video` startet `tiktok::fetch_and_render` (gleicher Weg wie der Upload, inkl. Schnitt)
   im Hintergrund (eins gleichzeitig, Status per GET), Ergebnis `work/vorschau/<id>.mp4` (max. 4, älteste weg), `GET .../preview.mp4` mit Range

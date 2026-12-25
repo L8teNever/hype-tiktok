@@ -25,10 +25,11 @@ const TEXT_STYLE: &str = "fontcolor=white:fontsize=46:borderw=3:bordercolor=blac
 /// letzte Zeile des Blocks (70 % der Höhe), darunter verdeckt TikTok mit Konto/Beschreibung
 const TEXT_Y: i64 = 1344;
 const TEXT_STEP: i64 = 60;
-/// „ganz“: Unterkante des 16:9-Bilds (1080×608 mittig) – der Text fängt darunter an, sonst liegt er auf
-/// eingeblendeter Schrift im Stream (Untertitel, Chat, Overlays)
-const GANZ_UNTEN: i64 = (1920 + 608) / 2;
+/// Abstand zwischen Bild-Unterkante und Textblock
 const TEXT_ABSTAND: i64 = 24;
+/// Bild (ganz/zoom/Ausschnitt) rückt nach oben, bis der Textblock darunter passt – aber nicht über diese Linie
+/// (oben blendet TikTok „Folge ich | Für dich“ ein). Passt es so nicht, liegt der Text unten im Bild.
+const OBEN_MIN: i64 = 160;
 const LINES_MAX: usize = 3;
 /// geteilt: Facecam oben, Spiel unten (1080 breit)
 const CAM_H: u32 = 720;
@@ -180,29 +181,30 @@ fn f(n: f64) -> String {
 /// `ausschnitt` (nur vom Code gesetzt, siehe `content_box`): Bild ist (zeitweise) bis auf ein Rechteck schwarz → dort nur
 /// dieses Rechteck groß zeigen. Sonnets Zoom/Facecam-Werte gelten dann nicht (beziehen sich aufs volle Bild), der Text schon.
 pub fn filter(bild: &Bild, ausschnitt: Option<&Ausschnitt>, untertitel: Option<&FsPath>, channel: &str, font: Option<&str>, text_files: &[PathBuf]) -> String {
-    let base = layout_filter(bild);
+    let name: String = channel.chars().filter(|c| c.is_alphanumeric() || *c == '_').take(40).collect();
+    let rows = if font.is_some() { text_files.len() as i64 + i64::from(!name.is_empty()) } else { 0 };
+    // Oberkante des Textblocks (letzte Zeile immer auf TEXT_Y); darüber endet das Bild
+    let text_oben = if rows > 0 { TEXT_Y - (rows - 1) * TEXT_STEP } else { TEXT_Y + TEXT_STEP };
+    let bild_unten = text_oben - TEXT_ABSTAND;
+    let base = layout_filter(bild, bild_unten);
     let mut s = match ausschnitt {
         None => base,
-        Some(a) if a.zeiten.is_empty() => aus_filter(a.rect),
+        Some(a) if a.zeiten.is_empty() => aus_filter(a.rect, bild_unten),
         Some(a) => {
             // normales Layout, in den schwarzen Abschnitten der Ausschnitt darüber
             let when: Vec<String> = a.zeiten.iter().take(ZEITEN_MAX).map(|(v, b)| format!("between(t,{},{})", f(*v), f(*b))).collect();
-            format!("{base}[basis];{}[aus];[basis][aus]overlay=x=0:y=0:enable='{}'", aus_filter(a.rect), when.join("+"))
+            format!("{base}[basis];{}[aus];[basis][aus]overlay=x=0:y=0:enable='{}'", aus_filter(a.rect, bild_unten), when.join("+"))
         }
     };
-    // Untertitel (ASS-Datei aus untertitel.rs) – nur ein vom Code gebauter Pfad, nie Text in der Kette
+    // Untertitel (ASS-Datei aus untertitel.rs) – nur ein vom Code gebauter Pfad, nie Text in der Kette;
+    // Unterkante knapp über dem Textblock (unten im Bild), Abstand nur aus Zahlen
     if let Some(p) = untertitel.filter(|p| crate::untertitel::pfad_ok(p)) {
-        s.push_str(&format!(",subtitles=filename={}", p.display()));
+        let unterkante = (bild_unten - 16).min(crate::untertitel::UNTERKANTE);
+        s.push_str(&format!(",subtitles=filename={}:force_style='MarginV={}'", p.display(), 1920 - unterkante));
     }
     if let Some(font) = font {
         // Kanal-Hinweis, direkt darunter der Text (gleiche Größe und Art)
-        let name: String = channel.chars().filter(|c| c.is_alphanumeric() || *c == '_').take(40).collect();
-        let rows = text_files.len() as i64 + i64::from(!name.is_empty());
-        let mut y = TEXT_Y - (rows - 1).max(0) * TEXT_STEP;
-        let ganz_sichtbar = bild.layout == Layout::Ganz && !ausschnitt.is_some_and(|a| a.zeiten.is_empty());
-        if ganz_sichtbar {
-            y = y.max(GANZ_UNTEN + TEXT_ABSTAND);
-        }
+        let mut y = text_oben;
         if !name.is_empty() {
             s.push_str(&format!(
                 ",drawtext=fontfile={font}:text='twitch.tv/{name}':{TEXT_STYLE}:y={y}"
@@ -218,18 +220,25 @@ pub fn filter(bild: &Bild, ausschnitt: Option<&Ausschnitt>, untertitel: Option<&
     s
 }
 
+/// y fürs Vordergrundbild (Höhe h im 1920er-Rahmen): mittig, aber so weit hoch, dass es über `bild_unten`
+/// endet – höchstens bis OBEN_MIN; ganz hohe Bilder bleiben mittig (füllen den Rahmen ohnehin)
+fn fg_y(bild_unten: i64) -> String {
+    format!("'min((H-h)/2,max({OBEN_MIN},{bild_unten}-h))'")
+}
+
 /// Sonnets Layout (ohne Text, ohne Ausgangslabel)
-fn layout_filter(bild: &Bild) -> String {
+fn layout_filter(bild: &Bild, bild_unten: i64) -> String {
     let bg = "[0:v]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=8:2,eq=brightness=-0.12,scale=1080:1920,setsar=1[bg];";
     let fit = "scale=w=1080:h=1920:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1";
     match bild.layout {
-        Layout::Ganz => format!("{bg}[0:v]{fit}[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2"),
+        Layout::Ganz => format!("{bg}[0:v]{fit}[fg];[bg][fg]overlay=x=(W-w)/2:y={}", fg_y(bild_unten)),
         Layout::Zoom => {
             let z = f(bild.zoom.clamp(1.0, ZOOM_MAX));
             let (x, y) = (f(bild.x.clamp(0.0, 1.0)), f(bild.y.clamp(0.0, 1.0)));
             format!(
                 "{bg}[0:v]crop=w='iw/{z}':h='min(ih,iw/{z}*16/9)':x='clip({x}*iw-ow/2,0,iw-ow)':y='clip({y}*ih-oh/2,0,ih-oh)',{fit}[fg];\
-[bg][fg]overlay=(W-w)/2:(H-h)/2"
+[bg][fg]overlay=x=(W-w)/2:y={}",
+                fg_y(bild_unten)
             )
         }
         Layout::Geteilt => {
@@ -250,19 +259,19 @@ fn layout_filter(bild: &Bild) -> String {
     }
 }
 
-/// nur das Rechteck groß: zuschneiden, Hintergrund aus demselben Ausschnitt; etwas über der Mitte,
-/// damit der Text unten (TEXT_Y) nicht im Gesicht landet
-fn aus_filter(r: Rect) -> String {
+/// nur das Rechteck groß: zuschneiden, Hintergrund aus demselben Ausschnitt; über dem Textblock (wie ganz/zoom)
+fn aus_filter(r: Rect, bild_unten: i64) -> String {
     let r = clamp_rect(r);
     format!(
         "[0:v]crop=w='iw*{}':h='ih*{}':x='iw*{}':y='ih*{}',setsar=1,split[aa][ab];\
 [aa]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=8:2,eq=brightness=-0.12,scale=1080:1920,setsar=1[abg];\
 [ab]scale=w=1080:h=1920:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1[afg];\
-[abg][afg]overlay=x='(W-w)/2':y='max(0,(H-h)/2-{AUS_HOCH})'",
+[abg][afg]overlay=x='(W-w)/2':y={}",
         f(r.w),
         f(r.h),
         f(r.x),
-        f(r.y)
+        f(r.y),
+        fg_y(bild_unten)
     )
 }
 
@@ -273,8 +282,6 @@ fn clamp_rect(r: Rect) -> Rect {
 
 // ---------- Fast schwarzes Bild: sichtbaren Teil finden ----------
 
-/// Ausschnitt um so viel nach oben (px im 1920er-Rahmen), damit unten Platz für Kanal/Text bleibt
-const AUS_HOCH: u32 = 220;
 /// nur wenn der sichtbare Teil höchstens so viel der Fläche ausmacht (im Zweifel nicht zuschneiden)
 const AUS_FLAECHE_MAX: f64 = 0.45;
 /// Rand um den erkannten Teil (Anteil je Seite)
@@ -685,7 +692,7 @@ mod tests {
         let ohne = filter(&Bild::default(), None, None, "trymacs", Some(FONT), &[]);
         // Untertitel: nur sauberer Pfad kommt in die Kette
         let u = filter(&Bild::default(), None, Some(FsPath::new("/data/work/vorschau/a.ass")), "trymacs", Some(FONT), &[]);
-        assert!(u.contains(",subtitles=filename=/data/work/vorschau/a.ass,drawtext"));
+        assert!(u.contains(&format!(",subtitles=filename=/data/work/vorschau/a.ass:force_style='MarginV={}',drawtext", 1920 - crate::untertitel::UNTERKANTE)));
         assert!(!filter(&Bild::default(), None, Some(FsPath::new("/x/a'b.ass")), "t", None, &[]).contains("subtitles"));
         assert!(!ohne.contains("split") && !ohne.contains("[basis]"));
         let z = Bild { layout: Layout::Zoom, zoom: 3.0, ..Bild::default() };
@@ -713,14 +720,30 @@ mod tests {
         assert!(f.contains(&format!("a.t1.txt:expansion=none:{TEXT_STYLE}:y={TEXT_Y}")));
         assert!(f.contains(&format!("{TEXT_STYLE}:y={}", TEXT_Y - 2 * TEXT_STEP)));
         assert_eq!(f.matches("fontsize=").count(), 3);
-        // „ganz“: Block rutscht unter das 16:9-Bild (nicht auf die Schrift im Stream)
+        // Text bleibt an seinem Platz, das Bild rückt darüber (3 Zeilen → Bild endet bei 1224 − 24)
+        let unten = TEXT_Y - 2 * TEXT_STEP - TEXT_ABSTAND;
+        assert!(f.contains(&format!("overlay=x=(W-w)/2:y='min((H-h)/2,max({OBEN_MIN},{unten}-h))'")));
         let f = filter(&Bild::default(), None, None, "trymacs", Some(FONT), &t);
-        let oben = GANZ_UNTEN + TEXT_ABSTAND;
-        assert!(f.contains(&format!("twitch.tv/trymacs':{TEXT_STYLE}:y={oben}")));
-        assert!(f.contains(&format!("a.t1.txt:expansion=none:{TEXT_STYLE}:y={}", oben + 2 * TEXT_STEP)));
-        // eine Zeile liegt ohnehin darunter
+        assert!(f.contains(&format!("twitch.tv/trymacs':{TEXT_STYLE}:y={}", TEXT_Y - 2 * TEXT_STEP)));
+        assert!(f.contains(&format!("max({OBEN_MIN},{unten}-h)")));
+        // eine Zeile: letzte Zeile auf TEXT_Y, Bild endet knapp darüber
         let f = filter(&Bild::default(), None, None, "trymacs", Some(FONT), &[]);
-        assert!(f.contains(&format!(":y={TEXT_Y}")));
+        assert!(f.contains(&format!(":y={TEXT_Y}")) && f.contains(&format!("max({OBEN_MIN},{}-h)", TEXT_Y - TEXT_ABSTAND)));
+    }
+
+    #[test]
+    fn bild_ueber_dem_text() {
+        // gleiche Rechnung wie der ffmpeg-Ausdruck: y = min((H−h)/2, max(OBEN_MIN, unten − h))
+        let y = |h: i64, unten: i64| ((1920 - h) / 2).min(OBEN_MIN.max(unten - h));
+        let unten = TEXT_Y - 2 * TEXT_STEP - TEXT_ABSTAND;
+        // ganz (608 hoch): endet über dem Text statt mittig hineinzuragen
+        assert_eq!(y(608, unten) + 608, unten);
+        // zoom 1,6 (972 hoch): passt ebenfalls darüber
+        assert_eq!(y(972, unten) + 972, unten);
+        assert!(y(972, unten) >= OBEN_MIN);
+        // zu hoch: nicht über OBEN_MIN hinaus; füllt es den Rahmen, bleibt es bei 0
+        assert_eq!(y(1100, unten), OBEN_MIN);
+        assert_eq!(y(1920, unten), 0);
     }
 }
 

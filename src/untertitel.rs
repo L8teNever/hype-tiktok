@@ -18,7 +18,7 @@ const NACHLAUF: f64 = 0.4;
 /// Obergrenze für die Datei (180-s-Video ≈ 200 Einblendungen)
 const EINBLENDUNGEN_MAX: usize = 400;
 /// Unterkante der Untertitel (px im 1920er-Rahmen): über dem Titelblock (bild::TEXT_Y), unter der Facecam bei „geteilt“
-const UNTERKANTE: u32 = 1190;
+pub const UNTERKANTE: i64 = 1190;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Wort {
