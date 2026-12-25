@@ -386,7 +386,12 @@ function ttButton(h) {
   if (j && j.status === "wartet" && !j.sofort && (tt.web || {}).connected)
     return `<button class="tt-go" data-tt="${esc(h.clip.id)}" data-sofort="1" title="Sofort posten, ohne aufs Tageslimit zu warten">⚡ Jetzt posten</button>`;
   if (j && ["wartet", "laedt", "schneidet", "prueft", "hochladen"].includes(j.status)) return "";
-  const label = j && j.status !== "abgelehnt" ? (j.status === "fehler" ? "↻ Nochmal" : "⬆ Erneut posten") : "⬆ Zu TikTok";
+  // Endkontrolle sagte nein → trotzdem posten: ohne Kontrolle, sofort dran (am Tageslimit vorbei nur im Browser-Modus)
+  if (j && j.status === "abgelehnt") {
+    const web = (tt.web || {}).connected;
+    return `<button class="tt-go" data-tt="${esc(h.clip.id)}"${web ? ' data-sofort="1"' : ""} title="Ohne Endkontrolle posten, kommt als Nächstes dran">⚡ Trotzdem posten</button>`;
+  }
+  const label = j ? (j.status === "fehler" ? "↻ Nochmal" : "⬆ Erneut posten") : "⬆ Zu TikTok";
   return `<button class="tt-go" data-tt="${esc(h.clip.id)}" title="${(state.data.settings || {}).tiktok_privat ? "Zu TikTok posten (Nur ich)" : "Öffentlich auf TikTok posten"}">${label}</button>`;
 }
 

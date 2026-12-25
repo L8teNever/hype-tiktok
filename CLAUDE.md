@@ -76,7 +76,7 @@
   schaut `REVIEW_MODEL` (Standard opus, nur Read in frischem `work/abnahme-<id>/`: tafel.jpg/mitte.jpg vom Render, quelle.jpg
   vom Original) drauf. Gepostet wird nur bei `"posten": true` (echtes bool); sonst darf es einmal ein neues `bild` vorschlagen
   (über `bild::parse`, landet in `stage2.bild`, `bild::vorschau_veraltet`) → neu rendern → zweite Runde nur ja/nein.
-  Nein/Fehler → Status `abgelehnt` (kein Fehler, zählt nicht für FAILS, manueller Knopf geht weiter, postet ohne Kontrolle).
+  Nein/Fehler → Status `abgelehnt` (kein Fehler, zählt nicht für FAILS, Knopf „⚡ Trotzdem posten“ = `?sofort=1`, postet ohne Kontrolle als Nächstes).
   `lehre` = Modelltext: `clean_lehre` (eine Zeile, ≤ 160 Zeichen, keine Klammern), max. 20 in `state.lehren`, geht als
   „Gestaltungshinweise“ in Sonnet- und Opus-Prompts, in den Einstellungen sichtbar/löschbar (`DELETE /api/lehren/{nr}`). Test: `scripts/test/e2e-abnahme.sh`.
 - „⚡ Jetzt posten“ an wartenden Treffern: `POST /api/hits/{id}/tiktok?sofort=1` → `TikTokJob.sofort` (auto aus, also ohne
