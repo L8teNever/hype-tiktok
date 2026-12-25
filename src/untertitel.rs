@@ -276,7 +276,8 @@ async fn versuch(app: &App, src: &Path, out: &Path, mit_ut: bool, zensieren: boo
         .arg("-f")
         .arg(&wav);
     let res = {
-        let _platz = app.rechnen.acquire().await;
+        // eigener Platz: sonst wartet das fertige Video hinter allen Prüfungen (bis zu 20 gleichzeitig)
+        let _platz = app.rechnen_post.acquire().await;
         crate::tiktok::run_cmd(cmd, "whisper (Untertitel)", 600).await
     };
     let _ = tokio::fs::remove_file(&wav).await;

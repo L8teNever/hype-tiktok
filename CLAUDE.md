@@ -9,7 +9,7 @@
   `parallel` (1–20, Standard 10). Clip mit gleicher Szene wie ein `unterwegs`-Clip → zurückstellen (nächster Poll, dann
   `als_doppelt`). Schlange max. `MAX_SCHLANGE`; Fehler → Pause (`VERSUCH_PAUSE_S`×n), nach `MAX_VERSUCHE` gilt er als gesehen.
   `Platz` (Drop) gibt den Platz immer frei. Oberfläche: `pruefung{aktiv,wartend}` in `/api/state`. Whisper (Prüfung und Untertitel)
-  zusätzlich über `App.rechnen` (2 gleichzeitig, CPU). Stream-Ausschnitt zum Ansehen: Zeitlimit 150 s (`VOD_ANSEHEN_S`).
+  zusätzlich über `App.rechnen` (2 gleichzeitig, CPU); Untertitel/Zensur beim Posten über eigenes `App.rechnen_post` (1), nie hinter den Prüfungen. Stream-Ausschnitt zum Ansehen: Zeitlimit 150 s (`VOD_ANSEHEN_S`).
   `tiktok.rs` (OAuth Login Kit, Token in `/data/tiktok.json`, Worker: yt-dlp → ffmpeg 9:16 → Upload),
   `tiktok_web.rs` (Browser-Modus: ruft `scripts/tiktok-web.mjs` – Node + Playwright unter xvfb – für Login per Cookie
   und Direkt-Post auf; hat Vorrang vor der API, wenn verbunden).
