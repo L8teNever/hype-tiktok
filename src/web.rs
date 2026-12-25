@@ -12,6 +12,10 @@ use crate::App;
 const INDEX: &str = include_str!("../web/index.html");
 const CSS: &str = include_str!("../web/style.css");
 const JS: &str = include_str!("../web/app.js");
+// Öffentliche Seiten für die TikTok-App (Nutzungsbedingungen, Datenschutz, Icon) – in Cloudflare Access freigegeben
+const TERMS: &str = include_str!("../web/terms.html");
+const PRIVACY: &str = include_str!("../web/privacy.html");
+const ICON: &[u8] = include_bytes!("../web/icon.png");
 
 /// CSS/JS mit Inhalts-Hash verlinken, damit Browser nach einem Update nie die alte Version nehmen
 static PAGE: LazyLock<String> = LazyLock::new(|| {
@@ -34,4 +38,7 @@ pub fn routes() -> Router<App> {
         .route("/", get(|| async { asset("text/html; charset=utf-8", PAGE.as_str()) }))
         .route("/style.css", get(|| async { asset("text/css; charset=utf-8", CSS) }))
         .route("/app.js", get(|| async { asset("text/javascript; charset=utf-8", JS) }))
+        .route("/terms", get(|| async { asset("text/html; charset=utf-8", TERMS) }))
+        .route("/privacy", get(|| async { asset("text/html; charset=utf-8", PRIVACY) }))
+        .route("/icon.png", get(|| async { ([(header::CONTENT_TYPE, "image/png")], ICON).into_response() }))
 }
