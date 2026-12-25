@@ -1,0 +1,263 @@
+// hype-tiktok – Oberfläche (Vanilla JS, kein Build)
+const $ = (id) => document.getElementById(id);
+const state = { data: null, claude: null, loginTimer: null, settingsDirty: false };
+
+async function api(path, opts = {}) {
+  const init = { method: opts.method || "GET", headers: {} };
+  if (opts.body !== undefined) { init.headers["Content-Type"] = "application/json"; init.body = JSON.stringify(opts.body); }
+  const r = await fetch("/api" + path, init);
+  const text = await r.text();
+  let data; try { data = JSON.parse(text); } catch { data = text; }
+  if (r.status === 401) { showLock(); throw new Error("Passwort nötig"); }
+  if (!r.ok) throw new Error((data && data.error) || text || r.statusText);
+  return data;
+}
+
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const safeUrl = (u) => (/^https:\/\//.test(u || "") ? u : "#");
+function ago(unixOrIso) {
+  const t = typeof unixOrIso === "number" ? unixOrIso * 1000 : Date.parse(unixOrIso);
+  if (!t) return "";
+  const s = Math.round((Date.now() - t) / 1000);
+  if (s < 60) return "gerade eben";
+  if (s < 3600) return `vor ${Math.round(s / 60)} Min.`;
+  if (s < 86400) return `vor ${Math.round(s / 3600)} Std.`;
+  return `vor ${Math.round(s / 86400)} T.`;
+}
+const fmtViews = (n) => (n >= 1000 ? (n / 1000).toFixed(n >= 10000 ? 0 : 1).replace(".", ",") + "k" : String(n || 0));
+
+// ---------- Start / Passwort ----------
+function showLock() { $("lock").classList.remove("hidden"); $("app").classList.add("hidden"); }
+
+async function boot() {
+  const s = await fetch("/api/session").then((r) => r.json()).catch(() => ({ unlocked: true }));
+  if (!s.unlocked) return showLock();
+  $("lock").classList.add("hidden");
+  $("app").classList.remove("hidden");
+  await Promise.all([refresh(), refreshClaude()]);
+  setInterval(refresh, 5000);
+  setInterval(refreshClaude, 60000);
+}
+
+$("lock-form").onsubmit = async (e) => {
+  e.preventDefault();
+  try { await api("/session", { method: "POST", body: { password: $("lock-pw").value } }); boot(); }
+  catch (err) { $("lock-err").textContent = err.message; }
+};
+
+// ---------- Claude-Status & Login ----------
+async function refreshClaude() {
+  state.claude = await api("/auth/status").catch(() => ({ loggedIn: false }));
+  const c = state.claude;
+  $("claude-btn").textContent = c.loggedIn ? "Claude ✓" : "Claude anmelden";
+  $("claude-btn").title = c.loggedIn ? (c.email || "angemeldet") : "";
+  $("acc-info").textContent = c.loggedIn
+    ? `Angemeldet${c.email ? " als " + c.email : ""}${c.subscriptionType ? " · Abo: " + c.subscriptionType : ""}${c.tokenLogin ? " · per Token" : ""}`
+    : "Nicht angemeldet.";
+  $("logout").classList.toggle("hidden", !c.loggedIn);
+  renderWarn();
+}
+
+$("claude-btn").onclick = () => openLogin();
+$("login-close").onclick = () => { clearInterval(state.loginTimer); $("login").classList.add("hidden"); };
+
+async function openLogin() {
+  $("login").classList.remove("hidden");
+  $("login-err").textContent = "";
+  const st = await api("/auth/login").catch(() => ({ active: false }));
+  renderLogin(st);
+  if (st.active && st.running) watchLogin();
+}
+
+function renderLogin(st) {
+  const running = st.active && st.running;
+  $("login-step1").classList.toggle("hidden", !!running);
+  $("login-step2").classList.toggle("hidden", !(running && st.url));
+  if (st.url) $("login-url").href = st.url;
+  $("login-out").textContent = st.output || "";
+  $("login-wait").textContent = running && !st.url ? "Starte Claude-CLI…" : "";
+}
+
+function watchLogin() {
+  clearInterval(state.loginTimer);
+  state.loginTimer = setInterval(async () => {
+    const st = await api("/auth/login").catch(() => null);
+    if (!st) return;
+    renderLogin(st);
+    if (!st.active || !st.running) {
+      clearInterval(state.loginTimer);
+      await refreshClaude();
+      if (state.claude.loggedIn) { $("login").classList.add("hidden"); refresh(); }
+      else if (st.active) $("login-err").textContent = "Anmeldung nicht geklappt – siehe Terminal-Ausgabe. Nochmal versuchen?";
+    }
+  }, 1500);
+}
+
+$("login-start").onclick = async () => {
+  $("login-err").textContent = "";
+  try {
+    renderLogin(await api("/auth/login", { method: "POST", body: { console: $("login-console").checked } }));
+    watchLogin();
+  } catch (e) { $("login-err").textContent = e.message; }
+};
+
+$("code-form").onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    await api("/auth/login/input", { method: "POST", body: { text: $("code").value } });
+    $("code").value = "";
+    $("login-wait").textContent = "Prüfe Code…";
+  } catch (err) { $("login-err").textContent = err.message; }
+};
+
+$("token-form").onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    await api("/auth/token", { method: "POST", body: { token: $("token").value } });
+    $("token").value = "";
+    await refreshClaude();
+    if (state.claude.loggedIn) $("login").classList.add("hidden");
+  } catch (err) { $("login-err").textContent = err.message; }
+};
+
+$("logout").onclick = async () => {
+  if (!confirm("Claude abmelden? Danach läuft keine Bewertung mehr.")) return;
+  await api("/auth/logout", { method: "POST" }).catch(() => {});
+  refreshClaude();
+};
+
+// ---------- Daten ----------
+async function refresh() {
+  try { state.data = await api("/state"); } catch { return; }
+  renderStatus();
+  renderHits();
+  renderRecent();
+  renderWarn();
+  if (!state.settingsDirty) fillSettings();
+}
+
+function renderStatus() {
+  const d = state.data, rt = d.runtime || {};
+  let dot = "on", text;
+  if (rt.running) { dot = "busy"; text = rt.phase || "prüft…"; }
+  else if (!d.settings.enabled) { dot = ""; text = "Pausiert"; }
+  else if (!d.settings.channels.length) { dot = ""; text = "Keine Kanäle eingetragen"; }
+  else {
+    text = `${d.settings.channels.length} Kanal${d.settings.channels.length === 1 ? "" : "e"}`;
+    if (d.last_poll) text += ` · zuletzt ${ago(d.last_poll)}`;
+    if (rt.next_poll) text += ` · nächste Prüfung in ${Math.max(0, Math.round((rt.next_poll * 1000 - Date.now()) / 60000))} Min.`;
+  }
+  if (d.last_error && !rt.running) dot = "bad";
+  $("status").innerHTML = `<span class="dot ${dot}"></span>${esc(text)}`;
+  $("poll").disabled = !!rt.running;
+}
+
+function renderWarn() {
+  const d = state.data; if (!d) return;
+  const msgs = [];
+  if (!d.twitch_configured) msgs.push("Twitch ist nicht eingerichtet: TWITCH_CLIENT_ID und TWITCH_CLIENT_SECRET in der docker-compose setzen (App auf dev.twitch.tv/console anlegen).");
+  if (state.claude && !state.claude.loggedIn) msgs.push("Claude ist nicht angemeldet – oben rechts auf „Claude anmelden“.");
+  else if (d.last_error) msgs.push("Letzte Prüfung: " + d.last_error);
+  $("warn").innerHTML = msgs.map(esc).join("<br>");
+  $("warn").classList.toggle("hidden", !msgs.length);
+}
+
+function renderHits() {
+  const hits = state.data.hits || [];
+  $("hit-count").textContent = hits.length ? `(${hits.length})` : "";
+  $("hits-empty").classList.toggle("hidden", hits.length > 0);
+  const key = hits.map((h) => h.clip.id).join(",");
+  if ($("hits").dataset.key === key) return; // nichts Neues → nicht neu zeichnen (Bilder flackern sonst)
+  $("hits").dataset.key = key;
+  $("hits").innerHTML = hits.map((h) => {
+    const c = h.clip, v2 = h.stage2 || {}, v1 = h.stage1 || {};
+    const url = safeUrl(c.url);
+    return `<article class="hit">
+      <a class="thumb" href="${esc(url)}" target="_blank" rel="noopener">
+        ${c.thumbnail_url ? `<img src="${esc(safeUrl(c.thumbnail_url))}" alt="" loading="lazy">` : ""}
+        <span class="badge">${Math.round(c.duration || 0)} s · ${fmtViews(c.view_count)} Views</span>
+        ${v2.score ? `<span class="badge score">${esc(v2.score)}/10</span>` : ""}
+      </a>
+      <div class="body">
+        <h3><a href="${esc(url)}" target="_blank" rel="noopener">${esc(c.title)}</a></h3>
+        <div class="meta">${esc(c.broadcaster_name)}${c.game ? " · " + esc(c.game) : ""} · ${ago(c.created_at)}${c.creator_name ? " · geclippt von " + esc(c.creator_name) : ""}</div>
+        <div class="why">${esc(v2.grund)}</div>
+        ${v2.tiktok_idee ? `<div class="idea">💡 ${esc(v2.tiktok_idee)}</div>` : ""}
+        <div class="foot">
+          <span class="pre" title="Vorfilter">Vorfilter: ${esc(v1.grund)}</span>
+          <button class="ghost small" data-del="${esc(c.id)}">Entfernen</button>
+        </div>
+      </div>
+    </article>`;
+  }).join("");
+}
+
+$("hits").onclick = async (e) => {
+  const id = e.target.dataset && e.target.dataset.del;
+  if (!id) return;
+  await api(`/hits/${encodeURIComponent(id)}`, { method: "DELETE" }).catch(() => {});
+  refresh();
+};
+
+function verdictCell(v, skipped) {
+  if (!v) return `<span class="v skip" title="${skipped ? "nicht nötig" : ""}">·</span>`;
+  return `<span class="v ${v.interessant ? "yes" : "no"}" title="${esc(v.grund)}">${v.interessant ? "✓" : "✗"}</span>`;
+}
+
+function renderRecent() {
+  const list = state.data.recent || [];
+  $("recent").innerHTML = list.length ? list.map((e) => {
+    const c = e.clip, last = e.stage2 || e.stage1 || {};
+    return `<div class="item">
+      ${verdictCell(e.stage1)}${verdictCell(e.stage2, true)}
+      <div><a href="${esc(safeUrl(c.url))}" target="_blank" rel="noopener">${esc(c.title)}</a>
+        <div class="reason">${esc(c.broadcaster_name)} · ${fmtViews(c.view_count)} Views · ${esc(last.grund)}</div></div>
+      <span class="when">${ago(e.checked_at)}</span>
+    </div>`;
+  }).join("") : `<p class="muted">Noch nichts bewertet.</p>`;
+}
+
+// ---------- Einstellungen ----------
+function fillSettings() {
+  const s = state.data.settings;
+  $("s-channels").value = s.channels.join("\n");
+  $("s-interval").value = Math.round(s.interval_s / 60);
+  $("s-backfill").value = s.backfill_h;
+  $("s-criteria").value = s.criteria;
+  $("s-thumb").checked = s.thumbnail;
+  $("s-enabled").checked = s.enabled;
+  const [m1, m2] = state.data.models || [];
+  $("s-models").textContent = `Vorfilter: ${m1} · Prüfung: ${m2} · bisher ${state.data.seen} Clips gesehen (8 Tage)`;
+}
+$("settings").oninput = () => { state.settingsDirty = true; };
+
+$("settings").onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    state.data = await api("/settings", { method: "PUT", body: {
+      channels: $("s-channels").value.split(/[\n,]+/).map((s) => s.trim()).filter(Boolean),
+      interval_s: Math.max(1, Number($("s-interval").value) || 5) * 60,
+      backfill_h: Math.max(0, Number($("s-backfill").value) || 0),
+      criteria: $("s-criteria").value,
+      thumbnail: $("s-thumb").checked,
+      enabled: $("s-enabled").checked,
+    } });
+    state.settingsDirty = false;
+    fillSettings();
+    $("s-msg").textContent = "Gespeichert ✓";
+    setTimeout(() => ($("s-msg").textContent = ""), 2500);
+    refresh();
+  } catch (err) { $("s-msg").textContent = err.message; }
+};
+
+$("poll").onclick = async () => { await api("/poll", { method: "POST" }).catch(() => {}); setTimeout(refresh, 600); };
+
+// ---------- Tabs ----------
+document.querySelectorAll(".tabs button").forEach((b) => {
+  b.onclick = () => {
+    document.querySelectorAll(".tabs button").forEach((x) => x.classList.toggle("active", x === b));
+    document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("hidden", t.id !== "tab-" + b.dataset.tab));
+  };
+});
+
+boot();

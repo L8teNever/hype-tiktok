@@ -1,0 +1,81 @@
+//! hype-tiktok – Twitch-Clip-Scout.
+//! Rust-Backend (axum) mit Weboberfläche. Claude läuft über die Claude-Code-CLI im Container:
+//! Anmelden per `claude auth login` in einem Pseudo-Terminal (PTY), Bewerten per `claude -p` –
+//! so wird das Claude-Abo genutzt, kein API-Key nötig.
+//! Ablauf: Twitch pollen → Haiku sortiert neue Clips vor → Sonnet prüft → Treffer erscheinen auf der Seite.
+
+mod auth;
+mod claude;
+mod config;
+mod login;
+mod pipeline;
+mod twitch;
+mod web;
+
+use std::sync::{Arc, Mutex};
+
+use axum::routing::{delete, get, post};
+use axum::Router;
+use tokio::sync::Notify;
+
+use crate::config::Config;
+
+#[derive(Clone)]
+pub struct App {
+    pub cfg: Arc<Config>,
+    /// laufender Login-Prozess (`claude auth login` im PTY)
+    pub login: Arc<Mutex<Option<login::Session>>>,
+    pub twitch: Arc<twitch::Twitch>,
+    pub state: Arc<Mutex<pipeline::PipelineState>>,
+    pub runtime: Arc<Mutex<pipeline::Runtime>>,
+    /// weckt die Poll-Schleife („Jetzt prüfen“, neue Einstellungen)
+    pub wake: Arc<Notify>,
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
+        .init();
+
+    let cfg = Config::from_env()?;
+    let app = App {
+        state: Arc::new(Mutex::new(pipeline::PipelineState::load(&cfg))),
+        cfg: Arc::new(cfg),
+        login: Default::default(),
+        twitch: Arc::new(twitch::Twitch::new()),
+        runtime: Default::default(),
+        wake: Default::default(),
+    };
+
+    tokio::spawn(pipeline::run_loop(app.clone()));
+
+    let api = Router::new()
+        .route("/health", get(|| async { "ok" }))
+        .route("/session", get(auth::session).post(auth::unlock))
+        .route("/auth/status", get(claude::status))
+        .route("/auth/login", get(login::state).post(login::start).delete(login::cancel))
+        .route("/auth/login/input", post(login::input))
+        .route("/auth/token", post(claude::set_token))
+        .route("/auth/logout", post(claude::logout))
+        .route("/state", get(pipeline::get_state))
+        .route("/settings", axum::routing::put(pipeline::put_settings))
+        .route("/poll", post(pipeline::poll_now))
+        .route("/hits/{id}", delete(pipeline::delete_hit));
+
+    let router = Router::new()
+        .nest("/api", api)
+        .merge(web::routes())
+        .layer(axum::middleware::from_fn_with_state(app.clone(), auth::guard))
+        .with_state(app.clone());
+
+    let addr = format!("0.0.0.0:{}", app.cfg.port);
+    tracing::info!("hype-tiktok läuft auf http://{addr}");
+    let listener = tokio::net::TcpListener::bind(&addr).await?;
+    axum::serve(listener, router)
+        .with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+        })
+        .await?;
+    Ok(())
+}

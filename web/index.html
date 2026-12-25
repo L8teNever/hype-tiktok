@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>hype-tiktok · Clip-Scout</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <!-- Passwort (nur wenn APP_PASSWORD gesetzt) -->
+  <section id="lock" class="screen center hidden">
+    <form id="lock-form" class="card narrow">
+      <h1>hype-tiktok</h1>
+      <input id="lock-pw" type="password" placeholder="Passwort" autocomplete="current-password">
+      <button>Entsperren</button>
+      <p id="lock-err" class="err"></p>
+    </form>
+  </section>
+
+  <section id="app" class="screen hidden">
+    <header>
+      <div class="brand">hype<span>tiktok</span></div>
+      <div id="status" class="status"></div>
+      <div class="actions">
+        <button id="poll" class="ghost">Jetzt prüfen</button>
+        <button id="claude-btn" class="ghost"></button>
+      </div>
+    </header>
+
+    <!-- Claude-Login: claude auth login läuft im Container-Terminal -->
+    <div id="login" class="card login hidden">
+      <div class="row between">
+        <h2>Mit Claude anmelden</h2>
+        <button id="login-close" class="ghost small">Schließen</button>
+      </div>
+      <p class="muted">Die Claude-CLI läuft im Container. Anmelden mit deinem Claude-Abo (Pro/Max) – kein API-Key, die Bewertungen laufen über dein Abo.</p>
+      <div id="login-step1">
+        <button id="login-start">Anmeldung starten</button>
+        <label class="check"><input type="checkbox" id="login-console"> stattdessen mit Anthropic-Console-Konto (API-Abrechnung)</label>
+      </div>
+      <div id="login-step2" class="hidden">
+        <p>1. <a id="login-url" target="_blank" rel="noopener">Diesen Link öffnen</a> und bei Claude anmelden.</p>
+        <p>2. Den angezeigten Code hier einfügen:</p>
+        <form id="code-form" class="row">
+          <input id="code" placeholder="Code von claude.ai" autocomplete="off">
+          <button>Senden</button>
+        </form>
+      </div>
+      <p id="login-wait" class="muted"></p>
+      <pre id="login-out" class="terminal"></pre>
+      <details>
+        <summary>Alternative: Token aus <code>claude setup-token</code></summary>
+        <form id="token-form" class="row">
+          <input id="token" placeholder="sk-ant-oat01-…" autocomplete="off">
+          <button>Speichern</button>
+        </form>
+      </details>
+      <p id="login-err" class="err"></p>
+    </div>
+
+    <div id="warn" class="warn hidden"></div>
+
+    <nav class="tabs">
+      <button data-tab="hits" class="active">Treffer <span id="hit-count"></span></button>
+      <button data-tab="recent">Verlauf</button>
+      <button data-tab="settings">Einstellungen</button>
+    </nav>
+
+    <main>
+      <div id="tab-hits" class="tab">
+        <div id="hits" class="grid"></div>
+        <p id="hits-empty" class="muted center-text hidden">Noch keine Treffer. Sobald Haiku <em>und</em> Sonnet einen neuen Clip spannend finden, taucht er hier auf.</p>
+      </div>
+
+      <div id="tab-recent" class="tab hidden">
+        <p class="muted">Die letzten bewerteten Clips – erste Spalte Vorfilter, zweite gründliche Prüfung.</p>
+        <div id="recent" class="list"></div>
+      </div>
+
+      <div id="tab-settings" class="tab hidden">
+        <form id="settings" class="card">
+          <label>Twitch-Kanäle <small>(einer pro Zeile, Name oder Link)</small>
+            <textarea id="s-channels" rows="4" placeholder="papaplatte&#10;https://twitch.tv/montanablack88"></textarea>
+          </label>
+          <div class="row wrap">
+            <label>Alle … Minuten prüfen <input id="s-interval" type="number" min="1" max="1440"></label>
+            <label>Neue Kanäle rückwirkend … Stunden <input id="s-backfill" type="number" min="0" max="168"></label>
+          </div>
+          <label>Worauf sollen die Agenten achten?
+            <textarea id="s-criteria" rows="6"></textarea>
+          </label>
+          <label class="check"><input type="checkbox" id="s-thumb"> Sonnet sieht sich zusätzlich das Vorschaubild an</label>
+          <label class="check"><input type="checkbox" id="s-enabled"> Automatisch prüfen</label>
+          <p class="muted" id="s-models"></p>
+          <div class="row">
+            <button>Speichern</button>
+            <span id="s-msg" class="muted"></span>
+          </div>
+        </form>
+        <div class="card">
+          <h3>Claude</h3>
+          <p id="acc-info" class="muted"></p>
+          <button id="logout" class="ghost">Abmelden</button>
+        </div>
+      </div>
+    </main>
+  </section>
+
+  <script src="/app.js"></script>
+</body>
+</html>

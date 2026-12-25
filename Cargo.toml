@@ -1,0 +1,25 @@
+[package]
+name = "hype-tiktok"
+version = "0.1.0"
+edition = "2021"
+description = "Twitch-Clip-Scout: neue Clips werden von Claude Haiku vorsortiert und von Claude Sonnet geprüft – über die Claude-Code-CLI (Abo-Login)"
+
+[dependencies]
+anyhow = "1"
+axum = "0.8"
+hex = "0.4"
+portable-pty = "0.9"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "process", "io-util", "sync", "time", "signal", "fs"] }
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["fs"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[profile.release]
+lto = "thin"
+strip = true

@@ -1,0 +1,24 @@
+services:
+  app:
+    image: ghcr.io/l8tenever/hype-tiktok:latest
+    build: .
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      # Twitch-App von https://dev.twitch.tv/console (Kategorie egal, OAuth-Redirect z. B. http://localhost)
+      TWITCH_CLIENT_ID: ${TWITCH_CLIENT_ID:-}
+      TWITCH_CLIENT_SECRET: ${TWITCH_CLIENT_SECRET:-}
+      # optional: Startwerte (danach auf der Seite einstellbar)
+      # TWITCH_CHANNELS: "papaplatte,montanablack88"
+      # POLL_INTERVAL_S: "300"
+      # optional: Modelle der beiden Stufen
+      # STAGE1_MODEL: "haiku"
+      # STAGE2_MODEL: "sonnet"
+      # optional: Passwort für die Seite (sonst z. B. Cloudflare Access davor)
+      APP_PASSWORD: ${APP_PASSWORD:-}
+    volumes:
+      - data:/data
+
+volumes:
+  data:

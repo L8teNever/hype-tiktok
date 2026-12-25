@@ -1,0 +1,69 @@
+use std::path::PathBuf;
+
+pub struct Config {
+    pub port: u16,
+    /// Volume: Claude-Login (claude/), Zustand (state.json), Arbeitsordner der CLI (work/)
+    pub data_dir: PathBuf,
+    pub claude_bin: String,
+    /// optionales Passwort für die Seite (leer = kein Schutz, dann z. B. Cloudflare Access davor)
+    pub password: Option<String>,
+    /// Twitch-App (dev.twitch.tv/console) – ohne die läuft nur die Seite, aber keine Clip-Suche
+    pub twitch_client_id: Option<String>,
+    pub twitch_client_secret: Option<String>,
+    /// umbiegbar zum Testen gegen einen lokalen Stub
+    pub twitch_api: String,
+    pub twitch_auth: String,
+    /// Startwerte, solange auf der Seite noch nichts eingestellt wurde
+    pub default_channels: Vec<String>,
+    pub default_interval_s: u64,
+    pub stage1_model: String,
+    pub stage2_model: String,
+    /// Höchstdauer eines CLI-Aufrufs
+    pub run_timeout_s: u64,
+}
+
+impl Config {
+    pub fn from_env() -> anyhow::Result<Self> {
+        let var = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
+        let cfg = Config {
+            port: var("PORT").and_then(|p| p.parse().ok()).unwrap_or(8080),
+            data_dir: PathBuf::from(var("DATA_DIR").unwrap_or_else(|| "/data".into())),
+            claude_bin: var("CLAUDE_BIN").unwrap_or_else(|| "claude".into()),
+            password: var("APP_PASSWORD"),
+            twitch_client_id: var("TWITCH_CLIENT_ID"),
+            twitch_client_secret: var("TWITCH_CLIENT_SECRET"),
+            twitch_api: var("TWITCH_API_URL").unwrap_or_else(|| "https://api.twitch.tv/helix".into()),
+            twitch_auth: var("TWITCH_AUTH_URL").unwrap_or_else(|| "https://id.twitch.tv/oauth2/token".into()),
+            default_channels: var("TWITCH_CHANNELS")
+                .map(|c| c.split([',', ' ', '\n']).map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).collect())
+                .unwrap_or_default(),
+            default_interval_s: var("POLL_INTERVAL_S").and_then(|p| p.parse().ok()).unwrap_or(300),
+            stage1_model: var("STAGE1_MODEL").unwrap_or_else(|| "haiku".into()),
+            stage2_model: var("STAGE2_MODEL").unwrap_or_else(|| "sonnet".into()),
+            run_timeout_s: var("RUN_TIMEOUT_S").and_then(|p| p.parse().ok()).unwrap_or(300),
+        };
+        for d in [cfg.claude_dir(), cfg.work_dir()] {
+            std::fs::create_dir_all(d)?;
+        }
+        Ok(cfg)
+    }
+
+    /// CLAUDE_CONFIG_DIR: hier speichert die CLI den Login (.credentials.json)
+    pub fn claude_dir(&self) -> PathBuf {
+        self.data_dir.join("claude")
+    }
+
+    /// Arbeitsordner der CLI (Vorschaubilder für die Bewertung landen hier)
+    pub fn work_dir(&self) -> PathBuf {
+        self.data_dir.join("work")
+    }
+
+    pub fn state_file(&self) -> PathBuf {
+        self.data_dir.join("state.json")
+    }
+
+    /// Token aus `claude setup-token` (Alternative zum Browser-Login)
+    pub fn token_file(&self) -> PathBuf {
+        self.data_dir.join("oauth_token")
+    }
+}
