@@ -659,7 +659,13 @@ async fn render_preview(app: &App, id: &str) -> anyhow::Result<(Vec<u8>, bool)> 
         let h = st.hits.iter().find(|h| h.clip.id == id).ok_or_else(|| anyhow::anyhow!("Treffer unbekannt"))?;
         let bild = h.stage2.as_ref().and_then(|v| v.bild.clone()).unwrap_or_default();
         // Standbild = Clip-Mitte → Layout, das dann gilt (mit Schnitt liegt der Clip irgendwo darin: das letzte)
-        let mitte = if h.stage2.as_ref().is_some_and(|v| v.schnitt.is_some()) { f64::MAX } else { h.clip.duration / 2.0 };
+        let v = h.stage2.as_ref();
+        let mitte = if v.is_some_and(|v| v.schnitt.is_some()) {
+            f64::MAX
+        } else {
+            // Wechsel zählen ab Beginn der Kürzung
+            h.clip.duration / 2.0 - v.and_then(|v| v.kuerzen).map_or(0.0, |k| k.von_s)
+        };
         (bild.bei(mitte), h.clip.broadcaster_name.clone(), h.clip.thumbnail_url.clone())
     };
     let sid = crate::tiktok::safe_id(id);

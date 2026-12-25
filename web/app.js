@@ -207,7 +207,7 @@ function renderHits() {
         ${h.auch ? `<div class="meta" title="Dieselbe Szene wurde mehrfach geclippt – daraus wird nur dieses eine TikTok">👥 ${h.auch === 1 ? "1 weiterer Clip" : esc(h.auch) + " weitere Clips"} von derselben Szene (übersprungen)</div>` : ""}
         <div class="why">${esc(v2.grund)}${v2.gesehen ? ` <span class="seen" title="Das hat Sonnet vom Clip gesehen">👁 ${esc(v2.gesehen)}</span>` : ""}</div>
         ${v2.tiktok_idee ? `<div class="idea">💡 ${esc(v2.tiktok_idee)}</div>` : ""}
-        ${cutLine(v2.schnitt)}
+        ${cutLine(v2.schnitt)}${kurzLine(v2.kuerzen, v2.schnitt, c.duration)}
         ${bildLine(v2.bild)}
         ${v1.grund ? `<div class="pre"><span>Vorfilter</span> ${esc(v1.grund)}</div>` : ""}
         ${ttLine(h)}
@@ -233,6 +233,15 @@ function cutLine(c) {
   const ts = `${Math.floor(t / 3600)}h${Math.floor((t % 3600) / 60)}m${t % 60}s`;
   return `<div class="cut">✂ Gepostet wird ein eigener Schnitt aus dem Stream (${Math.floor(len / 60)}:${String(len % 60).padStart(2, "0")}) ·
     <a href="https://www.twitch.tv/videos/${c.video_id}?t=${ts}" target="_blank" rel="noopener">im VOD ansehen</a></div>`;
+}
+
+// Sonnets Kürzung am Clip (gilt nur ohne eigenen Schnitt)
+function kurzLine(k, schnitt, dauer) {
+  if (!k || schnitt) return "";
+  const von = Number(k.von_s), bis = Number(k.bis_s);
+  if (!isFinite(von) || !isFinite(bis)) return "";
+  const weg = [von >= 0.5 ? `vorn ${Math.round(von)} s` : "", isFinite(dauer) && dauer - bis >= 0.5 ? `hinten ${Math.round(dauer - bis)} s` : ""].filter(Boolean);
+  return `<div class="cut">✂ Gekürzt auf ${Math.round(von)}–${Math.round(bis)} s vom Clip${weg.length ? " (" + weg.join(", ") + " weg)" : ""}</div>`;
 }
 
 // Sonnets Bildaufteilung fürs Hochformat

@@ -3,14 +3,14 @@
 # HELFER=1: PC-Helfer (helfer/, vorher dort cargo build) rechnet Whisper und Video; HELFER=weg: Helfer stirbt vorher → Server rendert selbst, aber ohne Untertitel/Piep (die gibt es nur über den Helfer).
 # Grundlage wie e2e-bild: Twitch-Stub → Fake-Claude (Haiku/Sonnet, Sonnet antwortet mit "bild" im Modellformat)
 # → Standbild → Vorschau-JPEG → Upload im Browser-Modus gegen stub-studio (Nur ich).
-# WECHSEL=1: 10-s-Clip, Sonnet plant „erst nur Cam, ab 5 s geteilt“ → Bilder bei 1,2/6/9 s (/tmp/e2e-ut-*-6s.jpg …); 1–8 s nur Facecam sichtbar → dort Ausschnitt.
+# WECHSEL=1: 10-s-Clip, Sonnet plant „erst nur Cam, ab 6 s geteilt“ → gekürzt auf 1,5–10 s, Bilder bei 1,2/4/4,8/6,5 s (/tmp/e2e-ut-*-4.0s.jpg …).
 # Voraussetzung: cargo build, node + playwright in /opt/tiktok-web, ffmpeg, python3.
 set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 T=$(mktemp -d)
 mkdir -p "$T/data"
-# WECHSEL=1: 1–8 s ist alles außer der Facecam schwarz (automatischer Ausschnitt + Wechsel in einem Graphen)
-SCHWARZ=$([ "${WECHSEL:-0}" = 1 ] && echo "-vf drawbox=x=422:y=0:w=1498:h=1080:color=black:t=fill:enable='between(t,1,8)',drawbox=x=0:y=324:w=422:h=756:color=black:t=fill:enable='between(t,1,8)'")
+# WECHSEL=1: 6,5–10 s ist alles außer der Facecam schwarz (automatischer Ausschnitt + Wechsel in einem Graphen)
+SCHWARZ=$([ "${WECHSEL:-0}" = 1 ] && echo "-vf drawbox=x=422:y=0:w=1498:h=1080:color=black:t=fill:enable='between(t,6.5,10)',drawbox=x=0:y=324:w=422:h=756:color=black:t=fill:enable='between(t,6.5,10)'")
 ffmpeg -loglevel error -f lavfi -i testsrc2=size=1920x1080:rate=30 -f lavfi -i sine=frequency=440 -t $([ "${WECHSEL:-0}" = 1 ] && echo 10 || echo 4) $SCHWARZ -shortest -c:v libx264 -c:a aac "$T/sample.mp4"
 cat > "$T/ytdlp" <<EOF
 #!/bin/sh
@@ -35,7 +35,8 @@ else:
                   "text": "Er fällt 🔥 schon wieder #fyp", "plan": "Facecam oben, Sturz darunter", "untertitel_im_bild": __UT__, "hook": "Wie bekommt man so {Angst}? 💀"}}
     if __WECHSEL__:
         r["bild"]["layout"] = "cam"
-        r["bild"]["wechsel"] = [{"ab_s": 5, "layout": "geteilt", "x": 60}, {"ab_s": "kaputt", "layout": "ganz"}]
+        r["bild"]["wechsel"] = [{"ab_s": 6, "layout": "geteilt", "x": 60}, {"ab_s": "kaputt", "layout": "ganz"}]
+        r["kuerzen"] = {"von_s": 1.5, "bis_s": 10}
 print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": json.dumps(r)}))
 EOF
 # Twitch-Stub: Token, Nutzer, ein frischer Clip
@@ -53,10 +54,11 @@ class H(BaseHTTPRequestHandler):
         if self.path.startswith("/games"): return self.send({"data": []})
         now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 5))
         self.send({"data": [{"id": "BildClip1", "url": "https://clips.twitch.tv/BildClip1", "broadcaster_name": "xQc", "title": "LMAOOO",
-                             "view_count": 3, "created_at": now, "thumbnail_url": "", "duration": 4.0}], "pagination": {}})
+                             "view_count": 3, "created_at": now, "thumbnail_url": "", "duration": __DAUER__}], "pagination": {}})
 HTTPServer(("127.0.0.1", 9922), H).serve_forever()
 EOF
 sed -i "s/__WECHSEL__/$([ "${WECHSEL:-0}" = 1 ] && echo True || echo False)/" "$T/claude"
+sed -i "s/__DAUER__/$([ "${WECHSEL:-0}" = 1 ] && echo 10.0 || echo 4.0)/" "$T/twitch.py"
 sed -i "s/__UT__/$([ "${UT:-0}" = 1 ] && echo True || echo False)/" "$T/claude"
 # Fake-Whisper: schreibt eine Wort-SRT mit Schimpfwort bei 1,0–1,5 s
 cat > "$T/whisper" <<'EOW'
@@ -104,7 +106,12 @@ for i in $(seq 1 200); do vs=$(curl -s $A/hits/BildClip1/preview/video); case "$
 echo "$vs"
 V=$(ls "$T"/data/work/vorschau/*.mp4 | head -1); cp "$V" /tmp/e2e-ut-$UT.mp4
 ffmpeg -loglevel error -y -ss 1.2 -i "$V" -frames:v 1 /tmp/e2e-ut-$UT.jpg
-[ "${WECHSEL:-0}" = 1 ] && for z in 6 9; do ffmpeg -loglevel error -y -ss $z -i "$V" -frames:v 1 /tmp/e2e-ut-$UT-${z}s.jpg; done
+if [ "${WECHSEL:-0}" = 1 ]; then
+  # gekürzt auf 1,5–10 s: Hauptteil 8,5 s, Wechsel bei 4,5 s, schwarz (Ausschnitt) ab 5 s
+  for z in 4.0 4.8 6.5; do ffmpeg -loglevel error -y -ss $z -i "$V" -frames:v 1 /tmp/e2e-ut-$UT-${z}s.jpg; done
+  curl -s $A/state | python3 -c 'import json,sys; v=json.load(sys.stdin)["hits"][0]["stage2"]; k=v.get("kuerzen"); w=v["bild"].get("wechsel"); print("kuerzen:", k, "wechsel:", w); assert k and w and abs(w[0]["ab_s"]-4.5)<0.01, "Kürzen/Wechsel falsch"' || fail=1
+  ffprobe -v error -show_entries format=duration -of csv=p=0 "$V" | python3 -c 'import sys; d=float(sys.stdin.read()); print("Videolänge:", d); assert abs(d-8.5)<0.3, "nicht gekürzt"' || fail=1
+fi
 # Untertitel/Zensur nur über den PC-Helfer: ohne ihn rechnet der Server kein Whisper → kein Piep
 PIEP=$([ "$HELFER" = 1 ] && echo 1 || echo 0)
 echo "--- Ton um 1,25 s: Piep erwartet = $PIEP"

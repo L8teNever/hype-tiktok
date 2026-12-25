@@ -505,9 +505,10 @@ pub async fn fetch_source(
     out: &FsPath,
     report: &(dyn Fn(&str, &str) + Sync),
 ) -> anyhow::Result<Quelle> {
-    let schnitt = {
+    let (schnitt, kuerzen) = {
         let st = app.state.lock().unwrap();
-        st.hits.iter().find(|h| h.clip.id == clip.id).and_then(|h| h.stage2.as_ref()).and_then(|v| v.schnitt.clone())
+        let v = st.hits.iter().find(|h| h.clip.id == clip.id).and_then(|h| h.stage2.as_ref());
+        (v.and_then(|v| v.schnitt.clone()), v.and_then(|v| v.kuerzen))
     };
     let mut from_vod = false;
     let wanted_cut = schnitt.is_some();
@@ -522,6 +523,15 @@ pub async fn fetch_source(
         report("laedt", if wanted_cut { "Schnitt nicht verfügbar, Clip wird genommen" } else { "Clip wird heruntergeladen" });
         download_clip(app, &clip.url, src).await?;
     }
+    // Sonnets Kürzung (nur am Clip): genau schneiden, danach zählt alles (Untertitel, Ausschnitt, Wechsel) ab dem neuen Beginn
+    let mut zeiten_ok = from_vod || !wanted_cut;
+    if let (Some(k), false) = (kuerzen, wanted_cut) {
+        report("schneidet", &format!("Clip wird gekürzt ({:.0}–{:.0} s)", k.von_s, k.bis_s));
+        if let Err(e) = kuerzen_datei(app, src, k.von_s, k.bis_s).await {
+            tracing::warn!("Kürzen von {} fehlgeschlagen, nehme den ganzen Clip: {e}", clip.id);
+            zeiten_ok = false;
+        }
+    }
     report("schneidet", "wird ins Hochformat gebracht");
     let aus = crate::bild::content_box(app, src).await;
     let (mit_ut, zensieren) = {
@@ -532,7 +542,7 @@ pub async fn fetch_source(
         report("schneidet", if mit_ut { "Untertitel werden erstellt" } else { "Ton wird auf Schimpfwörter geprüft" });
     }
     let ton = crate::untertitel::erstellen(app, src, out, mit_ut, zensieren).await;
-    Ok(Quelle { aus, ton, zeiten_ok: from_vod || !wanted_cut })
+    Ok(Quelle { aus, ton, zeiten_ok })
 }
 
 /// Auto-Modus: rendern, Opus schauen lassen; schlägt es ein anderes Hochformat vor, einmal neu rendern und nochmal schauen.
@@ -587,6 +597,25 @@ async fn endkontrolle(
         pipeline::save_state(app);
     }
     Ok(Some("auch nach dem Neu-Rendern nicht gut genug".into()))
+}
+
+/// Datei auf von..bis (Sekunden) kürzen, neu kodiert (bildgenau, `-c copy` springt auf Keyframes); ersetzt `src`
+async fn kuerzen_datei(app: &App, src: &FsPath, von: f64, bis: f64) -> anyhow::Result<()> {
+    anyhow::ensure!(von.is_finite() && bis.is_finite() && von >= 0.0 && bis > von, "ungültige Kürzung");
+    let tmp = src.with_extension("kurz.mp4");
+    let mut cmd = tokio::process::Command::new(&app.cfg.ffmpeg_bin);
+    cmd.args(["-hide_banner", "-loglevel", "error", "-y", "-ss", &format!("{von:.2}"), "-i"])
+        .arg(src)
+        .args(["-t", &format!("{:.2}", bis - von), "-map", "0:v:0", "-map", "0:a:0?", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "16"])
+        .args(["-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"])
+        .arg(&tmp);
+    let res = run_cmd(cmd, "ffmpeg (kürzen)", 300).await;
+    if res.is_err() || !tmp.exists() {
+        let _ = tokio::fs::remove_file(&tmp).await;
+        return res.and(Err(anyhow::anyhow!("keine Datei geschrieben")));
+    }
+    tokio::fs::rename(&tmp, src).await?;
+    Ok(())
 }
 
 pub async fn run_cmd(mut cmd: tokio::process::Command, what: &str, timeout_s: u64) -> anyhow::Result<()> {

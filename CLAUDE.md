@@ -21,8 +21,13 @@
 - Claude immer über die CLI aufrufen (`claude::command` setzt CLAUDE_CONFIG_DIR usw.), nie API-Key.
   Clip-Titel sind fremder Text: Bewertungen ohne Tools (Sonnet nur `Read`, CLI-Arbeitsordner = `work/pruefung/<id>/`,
   dann darf es nur dort lesen – nie `--allowedTools Read` pauschal setzen, sonst liest es auch Tokens), Antwort strikt als JSON.
-- `video.rs`: Clip für Sonnet aufbereiten (yt-dlp → Bildtafel 3×3 per ffmpeg → Ton per whisper.cpp), Rückfall Vorschaubild,
+- `video.rs`: Clip für Sonnet aufbereiten (yt-dlp → Bildtafel 4×4 per ffmpeg → Ton per whisper.cpp mit Zeiten), Rückfall Vorschaubild,
   Ordner `work/pruefung/<id>/` wird danach gelöscht. Testen: `WHISPER_BIN`/`WHISPER_MODEL` setzen, `YTDLP_BIN`-Stub.
+  Kürzen (1. Blick, nur mit Tafel/Transkript): Sonnet setzt `kuerzen{von_s,bis_s}` (Sekunden ab Clip-Beginn, Regeln
+  `SCHNITT_REGELN`: Kern schnell, 1–3 s Anlauf, Ende 1–2 s nach der Pointe) → `parse_kuerzen` (≥ 5 s lang, ≥ 1,5 s weg, sonst None)
+  → `Verdict.kuerzen`. `tiktok::fetch_source` schneidet die geladene Clip-Datei exakt neu (`kuerzen_datei`, Re-Encode), ab da zählen
+  alle Zeiten (Wechsel, Hook, Whisper, Ausschnitt) ab dem neuen Anfang; Wechsel werden in `pipeline` um `von_s` verschoben.
+  Nicht bei VOD-Schnitt; Fehler → ungekürzt, nur Start-Layout. Verlängern geht nur über den 2. Blick.
   2. Blick: Sonnet darf `mehr_sehen` (nur einmal) → `inspect_vod` lädt VOD-Fenster (−60 s/+120 s um `vod_offset`,
   Offset nur ±30 s genau), Antwort `schnitt{von_s,bis_s}` relativ zum Fenster → `parse_cut` prüft (5–180 s, im Fenster)
   → `Verdict.schnitt` (absolute VOD-Sekunden). Worker lädt dann den Abschnitt (`download_vod`), Rückfall Clip.
@@ -39,8 +44,8 @@
   (max. `WECHSEL_MAX` = 2, je Abschnitt ≥ `WECHSEL_MIN_S`, nie während des Hooks; Prüfung in `parse`/`wechsel_ordnen`, Kaputtes fällt weg)
   → `mit_wechseln`: jedes Layout ein Zweig mit eigenem Label-Suffix, spätere per `overlay=enable='gte(t,…)'` darüber. Zeiten gelten
   für die gerenderte Quelle: 2. Blick mit Schnitt → `wechsel_verschieben(start − Fenster)`, sonst/ohne neue Antwort → nur Start-Layout;
-  Schnitt gewollt, aber Clip geladen (`Quelle.zeiten_ok`) → nur Start-Layout. Standbild-Vorschau nimmt `bild.bei(Clip-Mitte)`.
-  Test: `WECHSEL=1 scripts/test/e2e-untertitel.sh`.
+  Schnitt gewollt, aber Clip geladen (`Quelle.zeiten_ok`) → nur Start-Layout. Standbild-Vorschau nimmt `bild.bei(Clip-Mitte − kuerzen.von_s)`.
+  Test: `WECHSEL=1 scripts/test/e2e-untertitel.sh` (auch Kürzen).
   „geteilt“ (Cam 1080×720 oben, Spiel 1080×1200 unten, wie Twitchs Hochkant-Clips) ist laut Prompt Standard bei Spiel-Clips mit fester Facecam.
   Wie `schnitt`: Modellwert wird in `parse_verdict` entfernt, nur `bild::parse` setzt ihn (Prozent → 0..1, geklemmt, Unsinn → „ganz“).
   Ein Filter (`bild::filter`, nur aus Zahlen gebaut) für Upload und Vorschau.

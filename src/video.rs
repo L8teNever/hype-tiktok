@@ -28,7 +28,7 @@ pub struct Seen {
     pub image: Option<PathBuf>,
     pub sheet: bool,
     pub transcript: Option<String>,
-    /// kurz für die Oberfläche, z. B. „9 Bilder + Ton“
+    /// kurz für die Oberfläche, z. B. „16 Bilder + Ton“
     pub label: String,
     /// was nicht geklappt hat (geht ins Log)
     pub problems: Vec<String>,
@@ -70,7 +70,7 @@ pub async fn inspect(app: &App, clip: &Clip, dir: &Path) -> Seen {
     match crate::tiktok::download_clip(app, &clip.url, &src).await {
         Ok(()) => {
             let sheet = dir.join("bilder.jpg");
-            match contact_sheet(app, &src, &sheet, clip.duration, 3, 512).await {
+            match contact_sheet(app, &src, &sheet, clip.duration, 4, 384).await {
                 Ok(()) => {
                     seen.image = Some(sheet);
                     seen.sheet = true;
@@ -81,7 +81,7 @@ pub async fn inspect(app: &App, clip: &Clip, dir: &Path) -> Seen {
             if let Err(e) = still(app, &src, &dir.join(STILL), clip.duration / 2.0).await {
                 seen.problems.push(format!("Standbild: {e}"));
             }
-            match transcribe(app, &src, dir, 180, false).await {
+            match transcribe(app, &src, dir, 180, true).await {
                 Ok(t) => seen.transcript = Some(t),
                 Err(e) => seen.problems.push(format!("Ton: {e}")),
             }
@@ -97,8 +97,8 @@ pub async fn inspect(app: &App, clip: &Clip, dir: &Path) -> Seen {
         }
     }
     seen.label = match (seen.sheet, seen.transcript.is_some(), seen.image.is_some()) {
-        (true, true, _) => "9 Bilder + Ton".into(),
-        (true, false, _) => "9 Bilder, ohne Ton".into(),
+        (true, true, _) => "16 Bilder + Ton".into(),
+        (true, false, _) => "16 Bilder, ohne Ton".into(),
         (false, true, true) => "Vorschaubild + Ton".into(),
         (false, true, false) => "nur Ton".into(),
         (false, false, true) => "nur Vorschaubild".into(),

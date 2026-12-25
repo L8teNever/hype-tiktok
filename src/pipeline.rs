@@ -92,7 +92,7 @@ pub struct Verdict {
     pub grund: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub tiktok_idee: String,
-    /// was Sonnet vom Clip zu sehen bekam (z. B. „9 Bilder + Ton“) – setzen wir selbst, nicht das Modell
+    /// was Sonnet vom Clip zu sehen bekam (z. B. „16 Bilder + Ton“) – setzen wir selbst, nicht das Modell
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub gesehen: String,
     /// Sonnet will mehr aus dem Stream sehen (nur Zwischenschritt, wird nicht gespeichert)
@@ -101,6 +101,9 @@ pub struct Verdict {
     /// eigener Schnitt aus dem Stream, der statt des Clips gepostet wird – von uns geprüft und gesetzt
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schnitt: Option<Cut>,
+    /// Clip vorn/hinten gekürzt (Sekunden im Clip) – nur ohne `schnitt`, von uns geprüft und gesetzt (`parse_kuerzen`)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kuerzen: Option<Kuerzen>,
     /// Nacktheit/sexuelle Inhalte gesehen (auch Spielfiguren) → verstößt gegen die TikTok-Richtlinien, wird aussortiert
     #[serde(default, skip_serializing_if = "is_false")]
     pub nacktheit: bool,
@@ -122,10 +125,33 @@ fn reject_nudity(v: &mut Verdict) {
         v.interessant = false;
         v.mehr_sehen = false;
         v.schnitt = None;
+        v.kuerzen = None;
         v.bild = None;
         v.tiktok_idee.clear();
         v.grund = format!("Aussortiert: Nacktheit (gegen TikTok-Richtlinien) – {}", v.grund);
     }
+}
+
+/// Teil des Clips, der gepostet wird (Sekunden ab Clip-Beginn)
+#[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq)]
+pub struct Kuerzen {
+    pub von_s: f64,
+    pub bis_s: f64,
+}
+
+/// so viel muss mindestens wegfallen, sonst lohnt das Neu-Kodieren nicht
+const KUERZEN_MIN_WEG_S: f64 = 1.5;
+
+/// Kürzung aus der Antwort prüfen: im Clip, mind. `CUT_MIN_S` lang, spürbar kürzer – sonst None (ganzer Clip)
+fn parse_kuerzen(raw: &Value, dauer: f64) -> Option<Kuerzen> {
+    let k = &raw["kuerzen"];
+    let (von, bis) = (k["von_s"].as_f64()?, k["bis_s"].as_f64()?);
+    if !(von.is_finite() && bis.is_finite() && dauer.is_finite() && dauer > 0.0) {
+        return None;
+    }
+    let (von, bis) = (von.max(0.0), bis.min(dauer));
+    let ok = bis - von >= crate::video::CUT_MIN_S && von + (dauer - bis) >= KUERZEN_MIN_WEG_S;
+    ok.then(|| Kuerzen { von_s: (von * 10.0).floor() / 10.0, bis_s: (bis * 10.0).ceil() / 10.0 })
 }
 
 #[derive(Clone, Serialize, Deserialize, Default, Debug, PartialEq)]
@@ -145,6 +171,7 @@ fn parse_verdict(text: &str) -> (Verdict, Value) {
     if let Some(o) = v.as_object_mut() {
         o.remove("gesehen");
         o.remove("schnitt");
+        o.remove("kuerzen");
         o.remove("bild");
     }
     match serde_json::from_value::<Verdict>(v) {
@@ -647,7 +674,7 @@ async fn pruefe_gruppe(app: &App, gruppe: Gruppe) {
                 let d = nachbarn[v2.gleiche_szene.unwrap_or(0)].verweis.clone();
                 tracing::info!("Clip {}: laut Sonnet dieselbe Szene wie Treffer {} – übersprungen", clip.id, d.id);
                 // im Verlauf kein ✓ – er wird ja nicht gepostet
-                entry.stage2 = Some(Verdict { interessant: false, bild: None, schnitt: None, tiktok_idee: String::new(), ..v2 });
+                entry.stage2 = Some(Verdict { interessant: false, bild: None, schnitt: None, kuerzen: None, tiktok_idee: String::new(), ..v2 });
                 doppelt_merken(&mut app.state.lock().unwrap(), entry, d);
                 app.pruef.lock().unwrap().fehlversuche.remove(&clip.id);
             }
@@ -858,6 +885,13 @@ auf TikTok. {GUARD}"
     Ok(out)
 }
 
+/// Wie ein guter Schnitt aussieht (1. Blick: kuerzen, 2. Blick: schnitt)
+const SCHNITT_REGELN: &str = "Schnitt: Verstehe zuerst, worum es im Clip eigentlich geht (der Kern: Pointe, Fail, Schreckmoment, \
+Reaktion …). Der Einstieg soll schnell zum Kern führen – davor nur so viel Anlauf, wie man zum Verstehen braucht (meist 1–3 s vor dem \
+ersten Satz/der Aktion, die man dafür kennen muss), kein langes Vorgeplänkel, aber auch nicht so knapp, dass der Zusammenhang fehlt. \
+Ende: 1–2 s nach der Pointe bzw. wenn die Reaktion durch ist, nie mitten im Satz, kein langes Auslaufen. Im Zweifel lieber etwas mehr \
+stehen lassen als zu wenig.";
+
 const STAGE2_SYSTEM: &str = "Du bist die zweite, gründliche Prüfung eines Twitch-Clip-Scouts. Ein Vorfilter hat diesen Clip als \
 möglicherweise interessant markiert. Entscheide streng nach dem, was im Clip wirklich passiert (Bilder und Ton), nicht nach \
 Titel oder Vorschaubild – die führen oft in die Irre. Wenn er sich wirklich als TikTok/Short lohnt, schlag eine kurze \
@@ -954,16 +988,27 @@ async fn stage2_in(
     if settings.thumbnail && !seen.sheet {
         media += "\n\nHinweis: Den Clip selbst konntest du nicht ansehen – sei deshalb besonders zurückhaltend.";
     }
+    let kuerzen = if seen.sheet || seen.transcript.is_some() {
+        format!(
+            ", \"kuerzen\": {{\"von_s\": Zahl, \"bis_s\": Zahl}}|null\n\n{SCHNITT_REGELN}\nkuerzen (nur wenn interessant): welcher Teil des \
+Clips gepostet wird, in Sekunden ab Clip-Beginn (Zeitstempel der Bilder und des Transkripts, 0:12 = 12; Clip ist {:.0} s lang). \
+Nur setzen, wenn vorn oder hinten etwas Überflüssiges weg soll, sonst null. Zeiten bei bild.wechsel bleiben in Sekunden ab Clip-Beginn.",
+            clip.duration
+        )
+    } else {
+        String::new()
+    };
     let mehr = if vod {
         format!(
-            ", \"mehr_sehen\": true|false}}\n\nmehr_sehen: Es gibt die Stream-Aufzeichnung. Setze true, wenn der Moment im Clip \
-abgeschnitten wirkt oder davor/danach wahrscheinlich noch Wichtiges passiert (Auflösung, Reaktion, Pointe). Dann bekommst du \
+            "{kuerzen}, \"mehr_sehen\": true|false}}\n\nmehr_sehen: Es gibt die Stream-Aufzeichnung. Setze true, wenn der Moment im Clip \
+abgeschnitten wirkt (Anfang fehlt, sodass man nicht versteht, was los ist, oder Ende/Reaktion/Auflösung fehlt) oder davor/danach \
+wahrscheinlich noch Wichtiges passiert – dann nicht kürzen, sondern mehr sehen. Dann bekommst du \
 ca. {:.0} s vor bis {:.0} s nach dem Clip zu sehen und kannst selbst den Ausschnitt fürs TikTok wählen.",
             crate::video::VOD_BEFORE_S,
             crate::video::VOD_AFTER_S
         )
     } else {
-        "}".into()
+        format!("{kuerzen}}}")
     };
     let system = format!("{STAGE2_SYSTEM} {NUDITY} {GUARD}");
     let gleich_fmt = if nachbarn.is_empty() { "" } else { ", \"gleiche_szene_wie\": Nummer|null" };
@@ -979,6 +1024,13 @@ ca. {:.0} s vor bis {:.0} s nach dem Clip zu sehen und kannst selbst den Ausschn
     let text = claude::ask(&app.cfg, &app.cfg.stage2_model, &system, &prompt, seen.image.is_some().then_some(dir)).await?;
     let (mut v, raw) = parse_verdict(&text);
     v.bild = if v.interessant { crate::bild::parse(&raw) } else { None };
+    v.kuerzen = if v.interessant { parse_kuerzen(&raw, clip.duration) } else { None };
+    // Wechsel-Zeiten gelten dann ab dem Beginn der Kürzung
+    if let (Some(k), Some(b)) = (v.kuerzen, v.bild.as_mut()) {
+        b.wechsel_verschieben(k.von_s);
+        let laenge = k.bis_s - k.von_s;
+        b.wechsel.retain(|w| w.ab_s < laenge - 1.0);
+    }
     reject_nudity(&mut v);
     v.gesehen = if settings.thumbnail { seen.label.clone() } else { "nur Titel".into() };
     v.gleiche_szene = parse_gleich(&raw, nachbarn.len());
@@ -1003,7 +1055,7 @@ ca. {:.0} s vor bis {:.0} s nach dem Clip zu sehen und kannst selbst den Ausschn
         "Kriterien:\n{}\n\nClip:\n{}\n\nDeine erste Einschätzung nur anhand des Clips: {} (Score {})\n\nJetzt siehst du einen \
 {} langen Ausschnitt aus der Stream-Aufzeichnung rund um den Clip. Der Clip liegt darin ungefähr bei {:.0}–{:.0} s (±30 s, \
 erkennst du am Inhalt).{} Zeitstempel (Bilder und Transkript, m:ss) zählen ab Beginn dieses Ausschnitts; von_s/bis_s in Sekunden (1:15 = 75).{}\n\nWähle, wenn es sich lohnt, den besten Ausschnitt \
-fürs TikTok (zwischen {:.0} und {:.0} s lang, gern mit etwas Anlauf, endet nach der Pointe/Reaktion). Bewerte danach neu.\n\n{}\n\n\
+fürs TikTok (zwischen {:.0} und {:.0} s lang). {SCHNITT_REGELN} Bewerte danach neu.\n\n{}\n\n\
 Antwortformat:\n{{\"interessant\": true|false, \"score\": 0-10, \"grund\": \"1–2 Sätze, was passiert und warum (nicht) gut\", \
 \"tiktok_idee\": \"Hook/Caption passend zum Ausschnitt, nur wenn interessant\", \"nacktheit\": true|false (im gewählten Ausschnitt), \"schnitt\": {{\"von_s\": Zahl, \"bis_s\": Zahl}} \
 – nur wenn interessant, {bild}}}",
@@ -1286,6 +1338,23 @@ mod tests {
         assert_eq!(geschwister_im_fenster(&[&ohne], &win), "");
         let anders = crate::video::Window { video_id: "777".into(), ..win };
         assert_eq!(geschwister_im_fenster(&[&a], &anders), "");
+    }
+
+    #[test]
+    fn kuerzen_pruefen() {
+        let k = |s: &str, d: f64| parse_kuerzen(&serde_json::from_str(s).unwrap(), d);
+        assert_eq!(k(r#"{"kuerzen": {"von_s": 3.27, "bis_s": 25.01}}"#, 30.0), Some(Kuerzen { von_s: 3.2, bis_s: 25.1 }));
+        // über die Ränder → geklemmt
+        assert_eq!(k(r#"{"kuerzen": {"von_s": -4, "bis_s": 99}}"#, 30.0), None); // dann bleibt nichts weg
+        assert_eq!(k(r#"{"kuerzen": {"von_s": 5, "bis_s": 99}}"#, 30.0), Some(Kuerzen { von_s: 5.0, bis_s: 30.0 }));
+        assert_eq!(k(r#"{"kuerzen": {"von_s": 0.5, "bis_s": 29.5}}"#, 30.0), None); // lohnt nicht
+        assert_eq!(k(r#"{"kuerzen": {"von_s": 10, "bis_s": 12}}"#, 30.0), None); // zu kurz
+        assert_eq!(k(r#"{"kuerzen": {"von_s": "a", "bis_s": 12}}"#, 30.0), None);
+        assert_eq!(k(r#"{"kuerzen": null}"#, 30.0), None);
+        assert_eq!(k(r#"{"kuerzen": {"von_s": 2, "bis_s": 20}}"#, f64::NAN), None);
+        // Modellwert wird nie direkt übernommen
+        let (v, _) = parse_verdict(r#"{"interessant": true, "kuerzen": {"von_s": 2, "bis_s": 20}}"#);
+        assert!(v.kuerzen.is_none());
     }
 
     #[test]
