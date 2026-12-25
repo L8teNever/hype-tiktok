@@ -77,11 +77,24 @@ pub fn bereitstellen(ordner: &Path, cfg: &Einstellungen) -> anyhow::Result<Werkz
         cfg.modell.clone()
     } else {
         let m = wz.join("ggml-base.bin");
-        if !m.is_file() {
-            log("Whisper-Modell fehlt – wird einmalig heruntergeladen (~150 MB) …");
-            herunterladen(MODELL_URL, &m)?;
+        let neben_exe = ordner.join("ggml-base.bin");
+        if m.is_file() {
+            m.to_string_lossy().into_owned()
+        } else if neben_exe.is_file() {
+            // selbst hingelegt (z. B. per Browser geladen)
+            neben_exe.to_string_lossy().into_owned()
+        } else {
+            log("Whisper-Modell fehlt – wird einmalig vom Server geladen (~150 MB) …");
+            let url = format!("{}/api/helfer/auftrag/modell", cfg.server.trim_end_matches('/'));
+            if let Err(e) = herunterladen_mit(&url, Some(&cfg.token), &m) {
+                log(&format!("Vom Server ging es nicht ({e:#}) – versuche Hugging Face …"));
+                herunterladen(MODELL_URL, &m).context(
+                    "Modell nicht ladbar. Lösung: ggml-base.bin von huggingface.co/ggerganov/whisper.cpp \
+                     im Browser laden und neben die exe legen",
+                )?;
+            }
+            m.to_string_lossy().into_owned()
         }
-        m.to_string_lossy().into_owned()
     };
     Ok(Werkzeuge { ffmpeg, whisper, modell, whisper_art })
 }
@@ -129,8 +142,25 @@ fn einbauen(wdir: &Path, url: &str) -> anyhow::Result<()> {
 }
 
 fn herunterladen(url: &str, ziel: &Path) -> anyhow::Result<()> {
-    let http = reqwest::blocking::Client::builder().user_agent("hype-helfer").build()?;
-    let mut r = http.get(url).send()?.error_for_status().with_context(|| format!("Download {url}"))?;
+    herunterladen_mit(url, None, ziel)
+}
+
+/// wie `herunterladen`, optional mit Schlüssel (Bearer) – für Dateien vom eigenen Server
+fn herunterladen_mit(url: &str, token: Option<&str>, ziel: &Path) -> anyhow::Result<()> {
+    let http = reqwest::blocking::Client::builder()
+        .user_agent("hype-helfer")
+        .connect_timeout(std::time::Duration::from_secs(15))
+        .timeout(None::<std::time::Duration>)
+        .build()?;
+    let mut anfrage = http.get(url);
+    if let Some(t) = token {
+        anfrage = anfrage.bearer_auth(t);
+    }
+    let r = anfrage.send().with_context(|| format!("{url} nicht erreichbar"))?;
+    if r.status() == reqwest::StatusCode::NOT_FOUND && token.is_some() {
+        bail!("Server kennt das noch nicht (404) – Server-Update abwarten");
+    }
+    let mut r = r.error_for_status().with_context(|| format!("Download {url}"))?;
     let gesamt = r.content_length().unwrap_or(0);
     let tmp: PathBuf = ziel.with_extension("teil");
     let mut f = std::fs::File::create(&tmp)?;

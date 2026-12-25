@@ -298,6 +298,23 @@ pub async fn datei(State(app): State<App>, UrlPath((id, name)): UrlPath<(u64, St
     }
 }
 
+/// `GET /api/helfer/auftrag/modell` – Whisper-Modell des Servers für den PC (spart den Umweg über Hugging Face,
+/// das hinter WARP/DNS-Filtern auf eine Sperrseite laufen kann). Nur mit Schlüssel, nur genau diese Datei.
+pub async fn modell(State(app): State<App>, req: Request) -> Response {
+    if !erlaubt(&app, req.headers()) {
+        return nein();
+    }
+    let pfad = PathBuf::from(&app.cfg.whisper_model);
+    if !pfad.is_file() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    use tower::ServiceExt;
+    match tower_http::services::ServeFile::new(pfad).oneshot(req).await {
+        Ok(r) => r.into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
 /// `POST /api/helfer/auftrag/{id}/lebt` – Lebenszeichen während der Arbeit
 pub async fn lebt(State(app): State<App>, UrlPath(id): UrlPath<u64>, headers: HeaderMap) -> Response {
     if !erlaubt(&app, &headers) {

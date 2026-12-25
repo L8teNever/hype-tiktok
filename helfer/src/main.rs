@@ -152,7 +152,7 @@ fn encoder_waehlen(ffmpeg: &str, wunsch: &str) -> String {
 }
 
 fn main() {
-    println!("hype-helfer {} – rechnet Untertitel und Videos für hype-tiktok auf diesem PC.", env!("CARGO_PKG_VERSION"));
+    println!("hype-helfer {} ({}) – rechnet Untertitel und Videos für hype-tiktok auf diesem PC.", env!("CARGO_PKG_VERSION"), option_env!("GITHUB_SHA").map(|s| &s[..s.len().min(7)]).unwrap_or("lokal"));
     println!("Fenster offen lassen. Zu = der Server rechnet wieder selbst.\n");
     if let Err(e) = starten() {
         log(&format!("Fehler: {e:#}"));

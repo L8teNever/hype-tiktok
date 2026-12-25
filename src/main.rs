@@ -115,6 +115,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/helfer", get(helfer::status))
         .route("/helfer/token", post(helfer::token_neu))
         .route("/helfer/auftrag", get(helfer::abholen))
+        .route("/helfer/auftrag/modell", get(helfer::modell))
         .route("/helfer/auftrag/{id}/datei/{name}", get(helfer::datei))
         .route("/helfer/auftrag/{id}/lebt", post(helfer::lebt))
         .route("/helfer/auftrag/{id}/ergebnis", post(helfer::ergebnis).layer(helfer::body_limit()))

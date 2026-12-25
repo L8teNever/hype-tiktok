@@ -109,7 +109,8 @@
   `bild::filter` mit relativem Untertitelpfad setzt `fontsdir=.`). Laden, Claude, Abnahme und TikTok-Upload bleiben auf dem Server.
   Jeder Fehler/Timeout/fehlendes Lebenszeichen (45 s) → `false` → lokal wie bisher (außer Untertitel: dann keine), nie Abbruch. Schlüssel in `/data/helfer.json`
   (0600, Bearer, Vergleich per SHA-256), `/api/helfer/auftrag*` sind vom Seitenschutz ausgenommen und prüfen nur den Schlüssel;
-  der Helfer gibt nur Dateien des abgeholten Auftrags heraus. Der Helfer selbst prüft jede Argumentliste gegen eine Positivliste
+  der Helfer gibt nur Dateien des abgeholten Auftrags heraus. Whisper-Modell holt der Helfer vom Server (`GET /api/helfer/auftrag/modell`,
+  Bearer; Hugging Face ist beim Nutzer per DNS blockiert), Rückfall Hugging Face bzw. `ggml-base.bin` neben der exe. Der Helfer selbst prüft jede Argumentliste gegen eine Positivliste
   (`pruefe_render`/`pruefe_graph`/`pruefe_whisper`: keine Pfade, kein movie/sendcmd usw.) und tauscht nur den Encoder (NVENC/QSV/AMF).
   Oberfläche: Einstellungen „PC-Helfer“ (`GET /api/helfer` inkl. Schlüssel, `POST /api/helfer/token`). Standard-Adresse
   `http://10.7.0.1:8464` (Cloudflare-WARP-Route, ohne Access). Test: `HELFER=1|weg scripts/test/e2e-untertitel.sh`
