@@ -378,6 +378,9 @@ function ttButton(h) {
   const tt = state.data.tiktok || {};
   if (!tt.ready) return "";
   const j = h.tiktok;
+  // wartet (z. B. Tageslimit) → „Jetzt posten“ zieht ihn vor, am Limit vorbei (nur Browser-Modus)
+  if (j && j.status === "wartet" && !j.sofort && (tt.web || {}).connected)
+    return `<button class="tt-go" data-tt="${esc(h.clip.id)}" data-sofort="1" title="Sofort posten, ohne aufs Tageslimit zu warten">⚡ Jetzt posten</button>`;
   if (j && ["wartet", "laedt", "schneidet", "prueft", "hochladen"].includes(j.status)) return "";
   const label = j && j.status !== "abgelehnt" ? (j.status === "fehler" ? "↻ Nochmal" : "⬆ Erneut posten") : "⬆ Zu TikTok";
   return `<button class="tt-go" data-tt="${esc(h.clip.id)}" title="${(state.data.settings || {}).tiktok_privat ? "Zu TikTok posten (Nur ich)" : "Öffentlich auf TikTok posten"}">${label}</button>`;
@@ -390,7 +393,7 @@ $("hits").onclick = async (e) => {
   if (d.pv) return go("#/vorschau/" + encodeURIComponent(d.pv));
   if (d.tt) {
     btn.disabled = true;
-    try { await api(`/hits/${encodeURIComponent(d.tt)}/tiktok`, { method: "POST" }); }
+    try { await api(`/hits/${encodeURIComponent(d.tt)}/tiktok${d.sofort ? "?sofort=1" : ""}`, { method: "POST" }); }
     catch (err) { alert(err.message); }
     return refresh();
   }

@@ -71,6 +71,8 @@
   Nein/Fehler → Status `abgelehnt` (kein Fehler, zählt nicht für FAILS, manueller Knopf geht weiter, postet ohne Kontrolle).
   `lehre` = Modelltext: `clean_lehre` (eine Zeile, ≤ 160 Zeichen, keine Klammern), max. 20 in `state.lehren`, geht als
   „Gestaltungshinweise“ in Sonnet- und Opus-Prompts, in den Einstellungen sichtbar/löschbar (`DELETE /api/lehren/{nr}`). Test: `scripts/test/e2e-abnahme.sh`.
+- „⚡ Jetzt posten“ an wartenden Treffern: `POST /api/hits/{id}/tiktok?sofort=1` → `TikTokJob.sofort` (auto aus, also ohne
+  Endkontrolle wie der Knopf): Worker nimmt ihn zuerst und ignoriert das Tageslimit (nur Browser-Modus; API-Grenze ist TikToks).
 - Einstellung `tiktok_privat` (Standard aus): aus = der TikTok-Knopf postet öffentlich, an = „Nur ich“. `tiktok_auto` bleibt aus.
 - TikTok-API kann nur Entwürfe (inbox, max. 5 ungepostete/24 h), keine Beschreibung. Direkt gepostet wird nur im
   Browser-Modus (inoffiziell, eigenes Clip-Konto, Grenze = Einstellung `tiktok_max_day`, 1–500, gilt auch für den Knopf). Regeln dort: Cookie nie loggen/zurückgeben,

@@ -188,11 +188,14 @@ pub struct TikTokJob {
     /// vom Auto-Modus eingereiht → vor dem Posten Endkontrolle (abnahme.rs); von Hand geklickt = direkt posten
     #[serde(default)]
     pub auto: bool,
+    /// „Jetzt posten“ geklickt: kommt als Nächstes dran und zählt nicht gegen das Tageslimit
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sofort: bool,
 }
 
 impl TikTokJob {
     pub fn new(status: &str, detail: &str) -> Self {
-        TikTokJob { status: status.into(), detail: detail.into(), at: now_unix(), uploaded_at: None, auto: false }
+        TikTokJob { status: status.into(), detail: detail.into(), at: now_unix(), uploaded_at: None, auto: false, sofort: false }
     }
 
     /// noch nicht fertig (wartet oder läuft)

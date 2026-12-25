@@ -3,6 +3,7 @@
 //! → Upload als Entwurf → TikTok schickt eine Benachrichtigung, gepostet wird in der App.
 //! TikTok erlaubt höchstens 5 offene Entwürfe pro 24 Stunden – deshalb gibt es ein Tageslimit.
 
+use std::collections::HashMap;
 use std::path::Path as FsPath;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
@@ -242,7 +243,13 @@ pub async fn logout(State(app): State<App>) -> Json<Value> {
 }
 
 /// „Zu TikTok“ an einem Treffer
-pub async fn queue_hit(State(app): State<App>, Path(id): Path<String>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+pub async fn queue_hit(
+    State(app): State<App>,
+    Path(id): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    // ?sofort=1: am Tageslimit vorbei und vor allen anderen wartenden Clips
+    let sofort = q.get("sofort").is_some_and(|v| v == "1");
     let err = |m: &str| (StatusCode::BAD_REQUEST, Json(json!({"error": m})));
     if !ready(&app) {
         return Err(err("TikTok ist nicht verbunden (Einstellungen → TikTok)"));
@@ -250,10 +257,20 @@ pub async fn queue_hit(State(app): State<App>, Path(id): Path<String>) -> Result
     {
         let mut st = app.state.lock().unwrap();
         let Some(h) = st.hits.iter_mut().find(|h| h.clip.id == id) else { return Err(err("Treffer nicht gefunden")) };
-        if h.tiktok.as_ref().is_some_and(|j| j.busy()) {
-            return Err(err("läuft schon"));
+        match h.tiktok.as_mut() {
+            // wartet schon (z. B. Tageslimit) → nur vorziehen; von Hand = ohne Endkontrolle wie der normale Knopf
+            Some(j) if sofort && j.status == "wartet" => {
+                j.sofort = true;
+                j.auto = false;
+                j.detail = "kommt als Nächstes dran (Jetzt posten)".into();
+            }
+            Some(j) if j.busy() => return Err(err("läuft schon")),
+            _ => {
+                let mut j = TikTokJob::new("wartet", "in der Warteschlange");
+                j.sofort = sofort;
+                h.tiktok = Some(j);
+            }
         }
-        h.tiktok = Some(TikTokJob::new("wartet", "in der Warteschlange"));
     }
     pipeline::save_state(&app);
     app.tiktok_wake.notify_one();
@@ -323,8 +340,9 @@ pub async fn run_worker(app: App) {
     loop {
         let next = {
             let st = app.state.lock().unwrap();
-            // älteste zuerst
-            st.hits.iter().rev().find(|h| h.tiktok.as_ref().is_some_and(|j| j.status == "wartet")).map(|h| h.clip.clone())
+            let wartet = |h: &&pipeline::Entry, sofort: bool| h.tiktok.as_ref().is_some_and(|j| j.status == "wartet" && (!sofort || j.sofort));
+            // „Jetzt posten“ zuerst, sonst die älteste
+            st.hits.iter().rev().find(|h| wartet(h, true)).or_else(|| st.hits.iter().rev().find(|h| wartet(h, false))).map(|h| h.clip.clone())
         };
         let Some(clip) = next else {
             let _ = tokio::time::timeout(Duration::from_secs(120), app.tiktok_wake.notified()).await;
@@ -336,9 +354,11 @@ pub async fn run_worker(app: App) {
             continue;
         }
         let web = crate::tiktok_web::connected(&app);
-        // API: TikTok nimmt nicht mehr als 5 offene Entwürfe pro Tag; Browser: Einstellung (1–50), gilt auch für den Knopf
+        // API: TikTok nimmt nicht mehr als 5 offene Entwürfe pro Tag; Browser: Einstellung (1–500), gilt auch für den Knopf,
+        // außer „Jetzt posten“ (nur Browser – die API-Grenze ist TikToks eigene)
         let max = if web { app.state.lock().unwrap().settings.tiktok_max_day.clamp(1, crate::tiktok_web::MAX_PER_DAY) } else { MAX_PER_DAY };
-        if uploads_last_day(&app.state.lock().unwrap()) >= max {
+        let sofort = app.state.lock().unwrap().hits.iter().find(|h| h.clip.id == clip.id).and_then(|h| h.tiktok.as_ref()).is_some_and(|j| j.sofort);
+        if !(sofort && web) && uploads_last_day(&app.state.lock().unwrap()) >= max {
             set_job(&app, &clip.id, "wartet", &format!("Tageslimit erreicht ({max} in 24 h) – geht später automatisch weiter"));
             pipeline::save_state(&app);
             let _ = tokio::time::timeout(Duration::from_secs(1800), app.tiktok_wake.notified()).await;
