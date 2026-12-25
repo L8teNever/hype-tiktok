@@ -77,7 +77,7 @@ pub fn lehre_merken(lehren: &mut Vec<Lehre>, text: &str, now: u64) -> bool {
 /// Antwort prüfen. `darf_neu`: nur dann zählt ein vorgeschlagenes Hochformat.
 pub fn parse_urteil(text: &str, darf_neu: bool) -> Urteil {
     let Some(v) = crate::claude::extract_json(text) else {
-        return Urteil { grund: "Antwort der Endkontrolle unlesbar".into(), ..Default::default() };
+        return Urteil { grund: "Antwort von Opus unlesbar".into(), ..Default::default() };
     };
     let grund: String = v["grund"].as_str().unwrap_or("").chars().filter(|c| !c.is_control()).take(300).collect();
     let posten = v["posten"] == Value::Bool(true);
@@ -137,7 +137,7 @@ pub async fn pruefen(app: &App, clip: &Clip, src: &Path, video: &Path, bild: &Bi
     let dir = app.cfg.work_dir().join(format!("abnahme-{}", crate::tiktok::safe_id(&clip.id)));
     let _ = tokio::fs::remove_dir_all(&dir).await;
     if let Err(e) = tokio::fs::create_dir_all(&dir).await {
-        return nein(format!("Endkontrolle: Arbeitsordner fehlt ({e})"));
+        return nein(format!("Arbeitsordner fehlt ({e})"));
     }
     let dauer = crate::video::probe_duration(video).await.unwrap_or(clip.duration);
     let tafel = crate::video::contact_sheet(app, video, &dir.join("tafel.jpg"), dauer, 3, 360).await;
@@ -147,7 +147,7 @@ pub async fn pruefen(app: &App, clip: &Clip, src: &Path, video: &Path, bild: &Bi
         .is_ok();
     if tafel.is_err() && mitte.is_err() {
         let _ = tokio::fs::remove_dir_all(&dir).await;
-        return nein("Endkontrolle: Video ließ sich nicht ansehen".into());
+        return nein("Video ließ sich nicht ansehen".into());
     }
     let (stage2, lehren) = {
         let st = app.state.lock().unwrap();
@@ -161,7 +161,7 @@ pub async fn pruefen(app: &App, clip: &Clip, src: &Path, video: &Path, bild: &Bi
         Ok(t) => parse_urteil(&t, darf_neu && !aus_fest),
         Err(e) => {
             tracing::warn!("Endkontrolle {}: {e}", clip.id);
-            nein("Endkontrolle nicht erreichbar – nicht gepostet".into())
+            nein("Opus nicht erreichbar (Login/Limit/Zeit) – lieber nicht gepostet".into())
         }
     }
 }

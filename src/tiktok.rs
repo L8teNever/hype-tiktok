@@ -561,6 +561,10 @@ async fn endkontrolle(
             if let Some(v) = st.hits.iter_mut().find(|h| h.clip.id == clip.id).and_then(|h| h.stage2.as_mut()) {
                 v.bild = Some(bild.clone());
             }
+            // Verlauf zeigt das Hochformat, das wirklich gepostet wird
+            if let Some(v) = st.recent.iter_mut().find(|h| h.clip.id == clip.id).and_then(|h| h.stage2.as_mut()) {
+                v.bild = Some(bild.clone());
+            }
         }
         // Vorschau zeigt sonst noch das alte Hochformat
         crate::bild::vorschau_veraltet(app, &clip.id).await;

@@ -62,7 +62,7 @@
   (über `bild::parse`, landet in `stage2.bild`, `bild::vorschau_veraltet`) → neu rendern → zweite Runde nur ja/nein.
   Nein/Fehler → Status `abgelehnt` (kein Fehler, zählt nicht für FAILS, manueller Knopf geht weiter, postet ohne Kontrolle).
   `lehre` = Modelltext: `clean_lehre` (eine Zeile, ≤ 160 Zeichen, keine Klammern), max. 20 in `state.lehren`, geht als
-  „Gestaltungshinweise“ in Sonnet- und Opus-Prompts, in den Einstellungen sichtbar/löschbar (`DELETE /api/lehren/{nr}`).
+  „Gestaltungshinweise“ in Sonnet- und Opus-Prompts, in den Einstellungen sichtbar/löschbar (`DELETE /api/lehren/{nr}`). Test: `scripts/test/e2e-abnahme.sh`.
 - Einstellung `tiktok_privat` (Standard aus): aus = der TikTok-Knopf postet öffentlich, an = „Nur ich“. `tiktok_auto` bleibt aus.
 - TikTok-API kann nur Entwürfe (inbox, max. 5 ungepostete/24 h), keine Beschreibung. Direkt gepostet wird nur im
   Browser-Modus (inoffiziell, eigenes Clip-Konto, max. 10/Tag). Regeln dort: Cookie nie loggen/zurückgeben,
