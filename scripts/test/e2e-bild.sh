@@ -78,6 +78,18 @@ echo "--- Standbild gesichert?"; ls "$T/data/work/vorschau/" ; [ -f "$T/data/wor
 echo "--- Vorschau"; curl -s -o "$T/vorschau.jpg" -w "%{http_code} %{content_type}\n" $A/hits/BildClip1/preview
 ffprobe -v error -show_entries stream=width,height -of csv=p=0 "$T/vorschau.jpg" | grep -q "1080,1920" || fail=1
 cp "$T/vorschau.jpg" /tmp/e2e-bild-vorschau.jpg
+echo "--- Video-Vorschau"
+curl -s $A/hits/BildClip1/preview/video; echo
+curl -s -XPOST $A/hits/BildClip1/preview/video; echo
+curl -s -XPOST $A/hits/BildClip1/preview/video; echo   # zweiter Klick startet nichts doppelt
+for i in $(seq 1 60); do vs=$(curl -s $A/hits/BildClip1/preview/video); case "$vs" in *fertig*|*fehler*) break;; esac; sleep 1; done
+echo "$vs"; case "$vs" in *fertig*) ;; *) fail=1;; esac
+curl -s -o "$T/vorschau.mp4" -w "%{http_code} %{content_type}\n" $A/hits/BildClip1/preview.mp4
+curl -s -o /dev/null -H "Range: bytes=0-99" -w "Range: %{http_code} %{size_download} Bytes\n" $A/hits/BildClip1/preview.mp4
+ffprobe -v error -show_entries stream=codec_type,width,height -of csv=p=0 "$T/vorschau.mp4" | tr '\n' ' '; echo
+[ "$(ffprobe -v error -select_streams v -show_entries stream=width,height -of csv=p=0 "$T/vorschau.mp4")" = "1080,1920" ] || fail=1
+ls "$T/data/work/vorschau/" | grep -E "neu|video-src" && fail=1
+curl -s -o /dev/null -w "unbekannt: %{http_code}\n" $A/hits/gibtsnicht/preview.mp4
 echo "--- Upload"; curl -s -XPOST $A/hits/BildClip1/tiktok >/dev/null
 for i in $(seq 1 90); do
   st=$(curl -s $A/state | python3 -c 'import json,sys; j=json.load(sys.stdin)["hits"][0].get("tiktok") or {}; print(j.get("status",""), "|", j.get("detail",""))')

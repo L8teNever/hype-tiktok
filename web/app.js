@@ -226,9 +226,86 @@ function bildLine(b) {
   return `<div class="cut">🎬 ${esc(bildName(b))}${b.plan ? " – " + esc(b.plan) : ""}</div>`;
 }
 
+// ---------- Video-Vorschau (ganzes Video, wie es gepostet würde) ----------
+let pvId = null, pvTimer = null;
+const VSTATUS = { wartet: "wartet …", laedt: "wird geladen …", schneidet: "wird ins Hochformat gebracht …" };
+
+function stopVideo() {
+  clearTimeout(pvTimer);
+  const v = $("pv-video");
+  v.pause();
+  v.removeAttribute("src");
+  v.load();
+  v.classList.add("hidden");
+  document.querySelector("#pv .phone").classList.remove("playing");
+}
+
+function showVideo(id) {
+  $("pv-img").classList.add("hidden");
+  $("pv-load").classList.add("hidden");
+  const v = $("pv-video");
+  v.src = `/api/hits/${encodeURIComponent(id)}/preview.mp4?t=${Date.now()}`;
+  v.classList.remove("hidden");
+  document.querySelector("#pv .phone").classList.add("playing");
+  v.play().catch(() => {});
+  $("pv-play").classList.add("hidden");
+  $("pv-hint").classList.add("hidden");
+  $("pv-vstatus").textContent = "Genau dieses Video würde gepostet (Schnitt, Hochformat, Text, Ton).";
+}
+
+async function pollVideo(id, start) {
+  if (pvId !== id) return;
+  let r;
+  try {
+    r = await api(`/hits/${encodeURIComponent(id)}/preview/video`, start ? { method: "POST" } : {});
+  } catch (e) {
+    $("pv-vstatus").textContent = "Video-Vorschau nicht möglich: " + e.message;
+    $("pv-play").disabled = false;
+    return;
+  }
+  if (pvId !== id) return;
+  if (r.status === "fertig") return showVideo(id);
+  if (r.status === "fehler") {
+    $("pv-vstatus").textContent = "Fehler: " + (r.detail || "unbekannt");
+    $("pv-play").disabled = false;
+    $("pv-play").textContent = "▶ Nochmal versuchen";
+    return;
+  }
+  if (r.status === "keins") {
+    $("pv-play").disabled = false;
+    $("pv-vstatus").textContent = "";
+    return;
+  }
+  $("pv-play").disabled = true;
+  $("pv-vstatus").textContent = "Video " + (VSTATUS[r.status] || r.status) + (r.detail ? ` (${r.detail})` : "");
+  pvTimer = setTimeout(() => pollVideo(id, false), 2000);
+}
+
+$("pv-play").onclick = () => {
+  if (!pvId) return;
+  $("pv-play").disabled = true;
+  $("pv-vstatus").textContent = "Video wird vorbereitet …";
+  pollVideo(pvId, true);
+};
+
+function closePreview() {
+  pvId = null;
+  stopVideo();
+  $("pv").classList.add("hidden");
+}
+
 function openPreview(id) {
   const h = (state.data.hits || []).find((x) => x.clip.id === id);
   if (!h) return;
+  stopVideo();
+  pvId = id;
+  $("pv-play").classList.remove("hidden");
+  $("pv-hint").classList.remove("hidden");
+  $("pv-play").disabled = false;
+  $("pv-play").textContent = "▶ Ganzes Video ansehen";
+  $("pv-vstatus").textContent = "";
+  // schon fertig oder läuft schon? Dann Status übernehmen
+  pollVideo(id, false);
   const b = (h.stage2 || {}).bild, tt = state.data.tiktok || {}, web = tt.web || {};
   $("pv-load").textContent = "Vorschau wird erstellt …";
   $("pv-load").classList.remove("hidden");
@@ -244,9 +321,9 @@ function openPreview(id) {
   $("pv-plan").innerHTML = `<b>${esc(bildName(b))}</b>${b && b.plan ? "<br>" + esc(b.plan) : ""}${b && b.text ? `<br>Text im Video: „${esc(b.text.replace(/\n/g, " "))}“` : ""}`;
   $("pv").classList.remove("hidden");
 }
-$("pv-close").onclick = () => $("pv").classList.add("hidden");
-$("pv").onclick = (e) => { if (e.target.id === "pv") $("pv").classList.add("hidden"); };
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") $("pv").classList.add("hidden"); });
+$("pv-close").onclick = closePreview;
+$("pv").onclick = (e) => { if (e.target.id === "pv") closePreview(); };
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && pvId) closePreview(); });
 
 function ttLine(h) {
   const j = h.tiktok;

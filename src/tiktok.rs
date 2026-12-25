@@ -389,31 +389,7 @@ async fn process(app: &App, clip: &crate::twitch::Clip) -> anyhow::Result<(Strin
     let src = dir.join(format!("{id}.src.mp4"));
     let out = dir.join(format!("{id}.tiktok.mp4"));
     let res = async {
-        // hat Sonnet einen eigenen Schnitt aus dem Stream gewählt, wird der gepostet – sonst der Clip
-        let schnitt = {
-            let st = app.state.lock().unwrap();
-            st.hits.iter().find(|h| h.clip.id == clip.id).and_then(|h| h.stage2.as_ref()).and_then(|v| v.schnitt.clone())
-        };
-        let mut from_vod = false;
-        let wanted_cut = schnitt.is_some();
-        if let Some(c) = schnitt {
-            set_job(app, &clip.id, "laedt", &format!("Schnitt aus dem Stream wird geladen ({})", crate::video::fmt_len(c.end_s - c.start_s)));
-            match download_vod(app, &c.video_id, c.start_s, c.end_s, &src, None).await {
-                Ok(()) => from_vod = true,
-                Err(e) => tracing::warn!("Schnitt für {} nicht ladbar, nehme den Clip: {e}", clip.id),
-            }
-        }
-        if !from_vod {
-            let msg = if wanted_cut { "Schnitt nicht verfügbar, Clip wird genommen" } else { "Clip wird heruntergeladen" };
-            set_job(app, &clip.id, "laedt", msg);
-            download_clip(app, &clip.url, &src).await?;
-        }
-        set_job(app, &clip.id, "schneidet", "wird ins Hochformat gebracht");
-        let bild = {
-            let st = app.state.lock().unwrap();
-            st.hits.iter().find(|h| h.clip.id == clip.id).and_then(|h| h.stage2.as_ref()).and_then(|v| v.bild.clone()).unwrap_or_default()
-        };
-        render(app, &src, &out, &clip.broadcaster_name, &bild).await?;
+        fetch_and_render(app, clip, &src, &out, &|status, detail| set_job(app, &clip.id, status, detail)).await?;
         if crate::tiktok_web::connected(app) {
             let (idee, privat) = {
                 let st = app.state.lock().unwrap();
@@ -432,6 +408,37 @@ async fn process(app: &App, clip: &crate::twitch::Clip) -> anyhow::Result<(Strin
     let _ = tokio::fs::remove_file(&src).await;
     let _ = tokio::fs::remove_file(&out).await;
     res
+}
+
+/// Video laden (Sonnets Schnitt aus dem Stream, sonst der Clip) und ins Hochformat bringen – für Upload und Video-Vorschau.
+/// `report(status, detail)` meldet den Fortschritt.
+pub async fn fetch_and_render(
+    app: &App,
+    clip: &crate::twitch::Clip,
+    src: &FsPath,
+    out: &FsPath,
+    report: &(dyn Fn(&str, &str) + Sync),
+) -> anyhow::Result<()> {
+    let (schnitt, bild) = {
+        let st = app.state.lock().unwrap();
+        let v = st.hits.iter().find(|h| h.clip.id == clip.id).and_then(|h| h.stage2.as_ref());
+        (v.and_then(|v| v.schnitt.clone()), v.and_then(|v| v.bild.clone()).unwrap_or_default())
+    };
+    let mut from_vod = false;
+    let wanted_cut = schnitt.is_some();
+    if let Some(c) = schnitt {
+        report("laedt", &format!("Schnitt aus dem Stream wird geladen ({})", crate::video::fmt_len(c.end_s - c.start_s)));
+        match download_vod(app, &c.video_id, c.start_s, c.end_s, src, None).await {
+            Ok(()) => from_vod = true,
+            Err(e) => tracing::warn!("Schnitt für {} nicht ladbar, nehme den Clip: {e}", clip.id),
+        }
+    }
+    if !from_vod {
+        report("laedt", if wanted_cut { "Schnitt nicht verfügbar, Clip wird genommen" } else { "Clip wird heruntergeladen" });
+        download_clip(app, &clip.url, src).await?;
+    }
+    report("schneidet", "wird ins Hochformat gebracht");
+    render(app, src, out, &clip.broadcaster_name, &bild).await
 }
 
 pub async fn run_cmd(mut cmd: tokio::process::Command, what: &str, timeout_s: u64) -> anyhow::Result<()> {

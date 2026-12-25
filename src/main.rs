@@ -83,6 +83,8 @@ async fn main() -> anyhow::Result<()> {
         .route("/hits/{id}", delete(pipeline::delete_hit))
         .route("/hits/{id}/tiktok", post(tiktok::queue_hit))
         .route("/hits/{id}/preview", get(bild::preview))
+        .route("/hits/{id}/preview/video", get(bild::video_get).post(bild::video_start))
+        .route("/hits/{id}/preview.mp4", get(bild::video_file_get))
         .route("/tiktok/status", get(tiktok::status))
         .route("/tiktok/login", get(tiktok::login))
         .route("/tiktok/callback", get(tiktok::callback))

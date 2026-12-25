@@ -7,7 +7,7 @@ Twitch-Clip-Scout mit Claude. Ein Rust-Backend mit Weboberfläche, das als ein D
 3. Für jeden Kandidaten schaut **Claude Sonnet** genauer hin (Metadaten + der Clip selbst: 9 Standbilder über die ganze Länge und der Ton als Text) und schlägt eine TikTok-Hook vor.
    Zeigt der Clip Nacktheit oder sexuelle Inhalte (auch bei Spielfiguren), wird er immer aussortiert – das verstößt gegen die TikTok-Richtlinien.
    Sonnet legt auch fest, wie der Clip ins Hochformat kommt (ganzes Bild, Zoom auf das Wichtige oder Facecam oben/Spiel unten, optional Text im Video).
-   Mit „📱 Vorschau“ siehst du auf der Seite, wie das TikTok aussähe.
+   Mit „📱 Vorschau“ siehst du auf der Seite, wie das TikTok aussähe. „▶ Ganzes Video ansehen“ rendert das fertige Video (Schnitt, Hochformat, Text, Ton) und spielt es im Handy-Rahmen ab.
 4. Sagen **beide Ja**, erscheint der Clip mit Link auf der Seite.
 5. Optional: Mit verbundenem **TikTok-Konto** wird der Clip heruntergeladen (yt-dlp), mit ffmpeg ins Hochformat
    (1080×1920, unscharfer Hintergrund, „twitch.tv/kanal“) gebracht und zu TikTok hochgeladen – per Knopf oder automatisch.

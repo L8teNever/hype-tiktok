@@ -1,22 +1,30 @@
 //! Bildaufteilung fürs Hochformat: Sonnet schlägt vor (ganz / zoom / geteilt + Text im Video), nur dieser Code prüft
 //! die Zahlen und baut daraus den ffmpeg-Filter – für den Upload und für die Vorschau (gleicher Filter, kein Auseinanderlaufen).
 //! Vorschau: ein Standbild des Clips (beim Prüfen gesichert, sonst Twitch-Vorschaubild) durch denselben Filter.
+//! Video-Vorschau: auf Knopfdruck das ganze MP4, genau wie beim Upload (`tiktok::fetch_and_render`), im Cache `work/vorschau/<id>.mp4`.
 
 use crate::App;
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Request, State},
     http::{header, StatusCode},
     response::{IntoResponse, Response},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
 use std::path::{Path as FsPath, PathBuf};
 
 pub const FONT: &str = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf";
 /// Zoom: 1 = ganze Breite, ab ~3,16 füllt ein 16:9-Bild den Hochkant-Rahmen
 pub const ZOOM_MAX: f64 = 3.5;
 const TEXT_MAX: usize = 60;
-const LINE_MAX: usize = 22;
+const LINE_MAX: usize = 30;
+/// Schrift für Kanal-Hinweis und Text im Video (beide gleich)
+const TEXT_STYLE: &str = "fontcolor=white:fontsize=46:borderw=3:bordercolor=black@0.7:x=(w-text_w)/2";
+/// letzte Zeile des Blocks (70 % der Höhe), darunter verdeckt TikTok mit Konto/Beschreibung
+const TEXT_Y: i64 = 1344;
+const TEXT_STEP: i64 = 60;
 const LINES_MAX: usize = 3;
 /// geteilt: Facecam oben, Spiel unten (1080 breit)
 const CAM_H: u32 = 640;
@@ -75,7 +83,7 @@ sonst \"ganz\". Koordinaten in Prozent des Bildes (0 = links/oben, 100 = rechts/
 (dann ist nur ein senkrechter Streifen von ca. 1/3 der Breite zu sehen), max 3.5; \
 \"geteilt\" = Facecam oben (cam = Rechteck der Facecam in Prozent: x, y = linke obere Ecke, b = Breite, h = Höhe), darunter \
 das Spiel als bildfüllender Streifen um x – nur wenn es eine klar erkennbare, feste Facecam gibt. \
-\"text\" = optional kurzer Text, der oben im Video steht (max 60 Zeichen, ohne Emojis und Hashtags, leer lassen, wenn unnötig). \
+\"text\" = kurzer Titel, der im Video direkt unter twitch.tv/<Kanal> steht (max 60 Zeichen, ohne Emojis und Hashtags; nur leer lassen, wenn wirklich unnötig). \
 \"plan\" = 1 Satz, was man sieht und warum so.";
 
 pub const FORMAT: &str = "\"bild\": {\"layout\": \"ganz\"|\"zoom\"|\"geteilt\", \"x\": 0-100, \"y\": 0-100, \"zoom\": 1-3.5, \
@@ -191,21 +199,19 @@ pub fn filter(bild: &Bild, channel: &str, font: Option<&str>, text_files: &[Path
         }
     };
     if let Some(font) = font {
-        // Text: oben, bei „geteilt“ auf der Naht zwischen Facecam und Spiel
-        let n = text_files.len() as i64;
-        let top = if bild.layout == Layout::Geteilt { CAM_H as i64 - n * 80 / 2 } else { 150 };
-        for (i, p) in text_files.iter().enumerate() {
-            s.push_str(&format!(
-                ",drawtext=fontfile={font}:textfile={}:expansion=none:fontcolor=white:fontsize=64:box=1:boxcolor=black@0.6:boxborderw=14:x=(w-text_w)/2:y={}",
-                p.display(),
-                top + i as i64 * 80
-            ));
-        }
+        // Kanal-Hinweis, direkt darunter der Text (gleiche Größe und Art)
         let name: String = channel.chars().filter(|c| c.is_alphanumeric() || *c == '_').take(40).collect();
+        let rows = text_files.len() as i64 + i64::from(!name.is_empty());
+        let mut y = TEXT_Y - (rows - 1).max(0) * TEXT_STEP;
         if !name.is_empty() {
             s.push_str(&format!(
-                ",drawtext=fontfile={font}:text='twitch.tv/{name}':fontcolor=white:fontsize=46:borderw=3:bordercolor=black@0.7:x=(w-text_w)/2:y=h*0.70"
+                ",drawtext=fontfile={font}:text='twitch.tv/{name}':{TEXT_STYLE}:y={y}"
             ));
+            y += TEXT_STEP;
+        }
+        for p in text_files {
+            s.push_str(&format!(",drawtext=fontfile={font}:textfile={}:expansion=none:{TEXT_STYLE}:y={y}", p.display()));
+            y += TEXT_STEP;
         }
     }
     s.push_str(",format=yuv420p[v]");
@@ -246,7 +252,8 @@ pub async fn keep_still(app: &App, clip_id: &str, from: &FsPath) {
 pub async fn forget(app: &App, clip_id: &str) {
     let dir = preview_dir(app);
     let id = crate::tiktok::safe_id(clip_id);
-    for f in [format!("{id}.src.jpg"), format!("{id}.jpg")] {
+    VIDEO_JOBS.lock().unwrap().remove(&id);
+    for f in [format!("{id}.src.jpg"), format!("{id}.jpg"), format!("{id}.mp4")] {
         let _ = tokio::fs::remove_file(dir.join(f)).await;
     }
 }
@@ -339,4 +346,139 @@ mod tests {
         assert!(f.contains("twitch.tv/papaplatte") && f.ends_with("[v]"));
         assert!(!filter(&Bild::default(), "x", None, &[]).contains("drawtext"));
     }
+
+    #[test]
+    fn text_direkt_unter_kanal() {
+        let t = [PathBuf::from("/w/a.t0.txt"), PathBuf::from("/w/a.t1.txt")];
+        let f = filter(&Bild::default(), "trymacs", Some(FONT), &t);
+        let kanal = f.find("twitch.tv/trymacs").unwrap();
+        let t0 = f.find("a.t0.txt").unwrap();
+        assert!(kanal < t0 && t0 < f.find("a.t1.txt").unwrap());
+        // letzte Zeile endet auf TEXT_Y, alle gleich groß
+        assert!(f.contains(&format!("a.t1.txt:expansion=none:{TEXT_STYLE}:y={TEXT_Y}")));
+        assert!(f.contains(&format!("{TEXT_STYLE}:y={}", TEXT_Y - 2 * TEXT_STEP)));
+        assert_eq!(f.matches("fontsize=").count(), 3);
+    }
+}
+
+// ---------- Video-Vorschau ----------
+
+/// So viele fertige Vorschau-Videos bleiben liegen (ältere werden gelöscht)
+const MAX_VIDEOS: usize = 4;
+/// immer nur ein Video gleichzeitig rendern (Server-CPU)
+static VIDEO_SLOT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+/// laufende/fehlgeschlagene Video-Vorschauen: id → (status, detail)
+static VIDEO_JOBS: LazyLock<Mutex<HashMap<String, (String, String)>>> = LazyLock::new(Default::default);
+
+fn video_file(app: &App, sid: &str) -> PathBuf {
+    preview_dir(app).join(format!("{sid}.mp4"))
+}
+
+fn video_status(app: &App, sid: &str) -> Value {
+    if video_file(app, sid).is_file() {
+        return json!({"status": "fertig"});
+    }
+    match VIDEO_JOBS.lock().unwrap().get(sid) {
+        Some((st, detail)) => json!({"status": st, "detail": detail}),
+        None => json!({"status": "keins"}),
+    }
+}
+
+/// GET /api/hits/{id}/preview/video → {"status": "keins"|"wartet"|"laedt"|"schneidet"|"fertig"|"fehler", "detail"}
+pub async fn video_get(State(app): State<App>, Path(id): Path<String>) -> axum::Json<Value> {
+    axum::Json(video_status(&app, &crate::tiktok::safe_id(&id)))
+}
+
+/// POST /api/hits/{id}/preview/video → Video-Vorschau im Hintergrund erstellen
+pub async fn video_start(State(app): State<App>, Path(id): Path<String>) -> Result<axum::Json<Value>, (StatusCode, String)> {
+    let sid = crate::tiktok::safe_id(&id);
+    let clip = {
+        let st = app.state.lock().unwrap();
+        st.hits.iter().find(|h| h.clip.id == id).map(|h| h.clip.clone())
+    };
+    let Some(clip) = clip.filter(|_| !sid.is_empty()) else {
+        return Err((StatusCode::NOT_FOUND, "Treffer unbekannt".into()));
+    };
+    {
+        let mut jobs = VIDEO_JOBS.lock().unwrap();
+        let running = jobs.get(&sid).is_some_and(|(st, _)| st != "fehler");
+        if running || video_file(&app, &sid).is_file() {
+            drop(jobs);
+            return Ok(axum::Json(video_status(&app, &sid)));
+        }
+        jobs.insert(sid.clone(), ("wartet".into(), "wartet auf eine andere Vorschau".into()));
+    }
+    let app2 = app.clone();
+    let sid2 = sid.clone();
+    tokio::spawn(async move {
+        let set = |st: &str, d: &str| {
+            if let Some(j) = VIDEO_JOBS.lock().unwrap().get_mut(&sid2) {
+                *j = (st.into(), d.into());
+            }
+        };
+        let res = make_video(&app2, &clip, &sid2, &set).await;
+        match res {
+            Ok(()) => {
+                VIDEO_JOBS.lock().unwrap().remove(&sid2);
+                prune_videos(&app2).await;
+            }
+            Err(e) => {
+                tracing::warn!("Video-Vorschau {}: {e}", clip.id);
+                set("fehler", &e.to_string().chars().take(300).collect::<String>());
+            }
+        }
+    });
+    Ok(axum::Json(video_status(&app, &sid)))
+}
+
+async fn make_video(app: &App, clip: &crate::twitch::Clip, sid: &str, set: &(dyn Fn(&str, &str) + Sync)) -> anyhow::Result<()> {
+    let _slot = VIDEO_SLOT.acquire().await?;
+    let dir = preview_dir(app);
+    tokio::fs::create_dir_all(&dir).await?;
+    // eigene Namen (nicht work/render), damit ein gleichzeitiger Upload desselben Clips nichts überschreibt
+    let src = dir.join(format!("{sid}.video-src.mp4"));
+    let tmp = dir.join(format!("{sid}.neu.mp4"));
+    let res = crate::tiktok::fetch_and_render(app, clip, &src, &tmp, set).await;
+    let _ = tokio::fs::remove_file(&src).await;
+    if let Err(e) = res {
+        let _ = tokio::fs::remove_file(&tmp).await;
+        return Err(e);
+    }
+    // Treffer inzwischen gelöscht? Dann nichts liegen lassen
+    let still_there = app.state.lock().unwrap().hits.iter().any(|h| h.clip.id == clip.id);
+    if !still_there {
+        let _ = tokio::fs::remove_file(&tmp).await;
+        anyhow::bail!("Treffer wurde entfernt");
+    }
+    tokio::fs::rename(&tmp, video_file(app, sid)).await?;
+    Ok(())
+}
+
+/// nur die neuesten MAX_VIDEOS Vorschau-Videos behalten
+async fn prune_videos(app: &App) {
+    let Ok(rd) = std::fs::read_dir(preview_dir(app)) else { return };
+    let mut vids: Vec<(std::time::SystemTime, PathBuf)> = rd
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with(".mp4") && !n.contains(".neu.") && !n.contains(".video-src.")))
+        .filter_map(|p| Some((std::fs::metadata(&p).ok()?.modified().ok()?, p)))
+        .collect();
+    vids.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, p) in vids.into_iter().skip(MAX_VIDEOS) {
+        let _ = tokio::fs::remove_file(p).await;
+    }
+}
+
+/// GET /api/hits/{id}/preview.mp4 → fertiges Vorschau-Video (mit Range, damit Spulen geht)
+pub async fn video_file_get(State(app): State<App>, Path(id): Path<String>, req: Request) -> Response {
+    use tower::ServiceExt;
+    let sid = crate::tiktok::safe_id(&id);
+    let file = video_file(&app, &sid);
+    if sid.is_empty() || !file.is_file() {
+        return (StatusCode::NOT_FOUND, "Noch kein Vorschau-Video").into_response();
+    }
+    // ServeFile kann nicht fehlschlagen (Infallible), Lesefehler kommen als Statuscode
+    let Ok(mut r) = tower_http::services::ServeFile::new_with_mime(&file, &"video/mp4".parse().unwrap()).oneshot(req).await;
+    r.headers_mut().insert(header::CACHE_CONTROL, "private, no-cache".parse().unwrap());
+    r.into_response()
 }
