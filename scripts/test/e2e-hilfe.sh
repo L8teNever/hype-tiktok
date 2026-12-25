@@ -65,7 +65,7 @@ PY
   curl -s -XPOST $A/hits/c1/tiktok >/dev/null
   local st=""
   for i in $(seq 1 90); do
-    st=$(curl -s $A/state | python3 -c 'import json,sys; h=(json.load(sys.stdin)["hits"] or [{}])[0].get("tiktok") or {}; print(h.get("status",""), "|", h.get("detail",""))')
+    st=$(curl -s $A/state | python3 -c 'import json,sys; d=json.load(sys.stdin); h=((d["hits"] or [{}])[0].get("tiktok") or ((d.get("posted") or [{}])[0])); print(h.get("status",""), "|", h.get("detail",""))')
     case "$st" in gepostet*|fehler*) break;; esac; sleep 2
   done
   echo "=== $1 (STUB_POPUPS=$2): $st"

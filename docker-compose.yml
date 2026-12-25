@@ -24,3 +24,12 @@ services:
 
 volumes:
   data:
+
+# Die FRITZ!Box (myfritz.net) ist bei DS-Lite nur per IPv6 erreichbar – für das VPN braucht der Container IPv6
+# (eigenes ULA-Netz, Docker übersetzt nach außen; am Host wird nichts umgestellt)
+networks:
+  default:
+    enable_ipv6: true
+    ipam:
+      config:
+        - subnet: fd42:71c:70c::/64

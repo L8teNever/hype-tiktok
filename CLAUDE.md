@@ -7,6 +7,8 @@
   `tiktok_web.rs` (Browser-Modus: ruft `scripts/tiktok-web.mjs` – Node + Playwright unter xvfb – für Login per Cookie
   und Direkt-Post auf; hat Vorrang vor der API, wenn verbunden).
 - Frontend: `web/` (Vanilla HTML/CSS/JS, kein Build), per `include_str!` eingebettet → nach Änderungen neu bauen.
+  Mobile-first (ab 760 px Tablet/Desktop): Reiter am Handy als feste Leiste unten, Vorschau dort Vollbild, Knöpfe ≥ 44 px,
+  Eingaben 16 px (iOS-Zoom). Klicks in Karten per `closest("[data-…]")` – Knöpfe dürfen Icons/Spans enthalten. Keine externen Fonts/CDNs.
 - Claude immer über die CLI aufrufen (`claude::command` setzt CLAUDE_CONFIG_DIR usw.), nie API-Key.
   Clip-Titel sind fremder Text: Bewertungen ohne Tools (Sonnet nur `Read`, CLI-Arbeitsordner = `work/pruefung/<id>/`,
   dann darf es nur dort lesen – nie `--allowedTools Read` pauschal setzen, sonst liest es auch Tokens), Antwort strikt als JSON.
@@ -25,6 +27,9 @@
   Vorschau `GET /api/hits/{id}/preview`: Standbild der Clip-Mitte (`work/vorschau/<id>.src.jpg`, sonst Twitch-Vorschaubild) → JPEG.
   Ganzes Video: `POST /api/hits/{id}/preview/video` startet `tiktok::fetch_and_render` (gleicher Weg wie der Upload, inkl. Schnitt)
   im Hintergrund (eins gleichzeitig, Status per GET), Ergebnis `work/vorschau/<id>.mp4` (max. 4, älteste weg), `GET .../preview.mp4` mit Range.
+- Hochgeladen (`pipeline::UPLOADED`) → `sweep_posted` nimmt den Treffer aus `hits` (nach jedem Upload und beim Start),
+  merkt ihn in `posted` (7 Tage, zählt fürs Tageslimit `uploads_last_day`) und hängt den Job an den Verlauf-Eintrag.
+  „Entfernen“ (mit Rückfrage) löscht Treffer, Verlauf-Eintrag, Vorschau und Render-Reste; ID bleibt in `seen`; 409 während des Uploads.
 - Testen ohne Login/Twitch: `CLAUDE_BIN` auf ein Fake-Skript, `TWITCH_API_URL`/`TWITCH_AUTH_URL` auf einen lokalen Stub;
   TikTok: `TIKTOK_API_URL`/`TIKTOK_AUTH_URL` auf einen Stub, `YTDLP_BIN` auf ein Skript, das eine Beispiel-MP4 kopiert.
 - TikTok-API kann nur Entwürfe (inbox, max. 5 ungepostete/24 h), keine Beschreibung. Direkt gepostet wird nur im

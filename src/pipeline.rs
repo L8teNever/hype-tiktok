@@ -23,6 +23,10 @@ const MAX_PER_POLL: usize = 60;
 const BATCH: usize = 20;
 const KEEP_SEEN_S: u64 = 8 * 86400;
 const KEEP_RECENT: usize = 300;
+/// so lange bleiben hochgeladene Clips in `posted` (Tageslimit braucht nur 24 h)
+const KEEP_POSTED_S: u64 = 7 * 86400;
+/// Job-Status, bei denen der Clip auf TikTok ist (dann verschwindet er aus den Treffern)
+pub const UPLOADED: [&str; 4] = ["im_postfach", "hochgeladen", "gepostet", "gepostet_privat"];
 
 const DEFAULT_CRITERIA: &str = "Gesucht sind Clips, die als TikTok/Short funktionieren: echte Hype-Momente, krasse Plays, \
 lustige Situationen, Fails, starke Reaktionen, Drama oder etwas Unerwartetes. Nicht interessant: langweilige Standard-Szenen, \
@@ -181,10 +185,61 @@ pub struct PipelineState {
     pub hits: Vec<Entry>,
     #[serde(default)]
     pub recent: Vec<Entry>,
+    /// schon auf TikTok (aus den Treffern genommen) – zählt fürs Tageslimit
+    #[serde(default)]
+    pub posted: Vec<Posted>,
     #[serde(default)]
     pub last_poll: Option<u64>,
     #[serde(default)]
     pub last_error: Option<String>,
+}
+
+/// ein Clip, der auf TikTok gelandet ist
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Posted {
+    pub id: String,
+    pub title: String,
+    pub channel: String,
+    pub status: String,
+    #[serde(default)]
+    pub detail: String,
+    pub at: u64,
+}
+
+impl PipelineState {
+    /// Treffer, die schon auf TikTok sind, aus der Liste nehmen: Upload in `posted` merken (Tageslimit),
+    /// Ergebnis an den Verlauf-Eintrag hängen. Gibt die IDs zurück (Vorschau-Dateien aufräumen).
+    pub fn sweep_posted(&mut self) -> Vec<String> {
+        let now = now_unix();
+        let mut moved = Vec::new();
+        let mut i = 0;
+        while i < self.hits.len() {
+            let done = self.hits[i].tiktok.as_ref().is_some_and(|j| UPLOADED.contains(&j.status.as_str()));
+            if !done {
+                i += 1;
+                continue;
+            }
+            let h = self.hits.remove(i);
+            let j = h.tiktok.clone().unwrap_or_default();
+            if let Some(r) = self.recent.iter_mut().find(|r| r.clip.id == h.clip.id) {
+                r.tiktok = Some(j.clone());
+            }
+            if !self.posted.iter().any(|p| p.id == h.clip.id && p.at == j.uploaded_at.unwrap_or(j.at)) {
+                self.posted.insert(0, Posted {
+                    id: h.clip.id.clone(),
+                    title: h.clip.title.clone(),
+                    channel: h.clip.broadcaster_name.clone(),
+                    status: j.status.clone(),
+                    detail: j.detail.clone(),
+                    at: j.uploaded_at.unwrap_or(now),
+                });
+            }
+            moved.push(h.clip.id);
+        }
+        let cutoff = now.saturating_sub(KEEP_POSTED_S);
+        self.posted.retain(|p| p.at >= cutoff);
+        moved
+    }
 }
 
 /// nur zur Laufzeit: was gerade passiert
@@ -219,6 +274,7 @@ impl PipelineState {
             since: HashMap::new(),
             hits: Vec::new(),
             recent: Vec::new(),
+            posted: Vec::new(),
             last_poll: None,
             last_error: None,
         }
@@ -593,6 +649,7 @@ pub async fn get_state(State(app): State<App>) -> Json<Value> {
         "settings": st.settings,
         "hits": hits,
         "recent": st.recent.iter().take(80).collect::<Vec<_>>(),
+        "posted": st.posted.iter().take(50).collect::<Vec<_>>(),
         "last_poll": st.last_poll,
         "last_error": st.last_error,
         "seen": st.seen.len(),
@@ -670,16 +727,54 @@ pub async fn poll_now(State(app): State<App>) -> Json<Value> {
     Json(json!({"ok": true}))
 }
 
-pub async fn delete_hit(State(app): State<App>, Path(id): Path<String>) -> Json<Value> {
-    app.state.lock().unwrap().hits.retain(|h| h.clip.id != id);
+/// „Entfernen“: Treffer samt Verlauf-Eintrag, Vorschau und Render-Resten löschen. Die ID bleibt in `seen`,
+/// sonst käme der Clip beim nächsten Durchlauf wieder. Läuft der Upload gerade, geht es nicht (nicht abbrechbar).
+pub async fn delete_hit(State(app): State<App>, Path(id): Path<String>) -> Result<Json<Value>, (StatusCode, String)> {
+    {
+        let mut st = app.state.lock().unwrap();
+        let busy = st.hits.iter().any(|h| h.clip.id == id && h.tiktok.as_ref().is_some_and(|j| j.busy() && j.status != "wartet"));
+        if busy {
+            return Err((StatusCode::CONFLICT, "Der Clip wird gerade zu TikTok hochgeladen – danach löschen.".into()));
+        }
+        st.hits.retain(|h| h.clip.id != id);
+        st.recent.retain(|e| e.clip.id != id);
+    }
     save(&app);
     crate::bild::forget(&app, &id).await;
-    Json(json!({"ok": true}))
+    crate::tiktok::forget_render(&app, &id).await;
+    Ok(Json(json!({"ok": true})))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gepostete_raus_limit_bleibt() {
+        let now = now_unix();
+        let hit = |id: &str, status: &str, up: Option<u64>| {
+            json!({"clip": Clip { id: id.into(), title: format!("T {id}"), ..Default::default() }, "stage1": null, "stage2": null, "checked_at": 1, "hit": true,
+                   "tiktok": {"status": status, "detail": "d", "at": now, "uploaded_at": up}})
+        };
+        let mut st: PipelineState = serde_json::from_value(json!({
+            "settings": {"channels": [], "interval_s": 60, "criteria": "", "thumbnail": true, "enabled": true, "backfill_h": 0},
+            "hits": [hit("a", "gepostet_privat", Some(now)), hit("b", "fehler", Some(now - 10)), hit("c", "wartet", None),
+                     hit("d", "im_postfach", Some(now - 2 * 86400))],
+            "recent": [hit("a", "wartet", None)],
+        }))
+        .unwrap();
+        assert_eq!(crate::tiktok::uploads_last_day(&st), 2);
+        let moved = st.sweep_posted();
+        assert_eq!(moved, ["a", "d"]);
+        let left: Vec<_> = st.hits.iter().map(|h| h.clip.id.as_str()).collect();
+        assert_eq!(left, ["b", "c"]);
+        // Limit zählt weiter: a (aus posted) + b (Fehler nach früherem Upload), d ist älter als 24 h
+        assert_eq!(crate::tiktok::uploads_last_day(&st), 2);
+        assert_eq!(st.recent[0].tiktok.as_ref().unwrap().status, "gepostet_privat");
+        // zweimal aufräumen legt nichts doppelt an
+        assert!(st.sweep_posted().is_empty());
+        assert_eq!(st.posted.len(), 2);
+    }
 
     #[test]
     fn schnitt_pruefen() {

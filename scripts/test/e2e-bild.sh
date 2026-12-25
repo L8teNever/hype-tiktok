@@ -92,11 +92,13 @@ ls "$T/data/work/vorschau/" | grep -E "neu|video-src" && fail=1
 curl -s -o /dev/null -w "unbekannt: %{http_code}\n" $A/hits/gibtsnicht/preview.mp4
 echo "--- Upload"; curl -s -XPOST $A/hits/BildClip1/tiktok >/dev/null
 for i in $(seq 1 90); do
-  st=$(curl -s $A/state | python3 -c 'import json,sys; j=json.load(sys.stdin)["hits"][0].get("tiktok") or {}; print(j.get("status",""), "|", j.get("detail",""))')
+  st=$(curl -s $A/state | python3 -c 'import json,sys; d=json.load(sys.stdin); h=((d["hits"] or [{}])[0].get("tiktok") or ((d.get("posted") or [{}])[0])); print(h.get("status",""), "|", h.get("detail",""))')
   case "$st" in gepostet*|fehler*) break;; esac; sleep 1
 done
 echo "$st"; case "$st" in gepostet_privat*) ;; *) fail=1;; esac
 echo "--- Textdateien aufgeräumt?"; ls "$T/data/work/render" "$T/data/work/vorschau" 2>/dev/null | grep -c "\.txt" | grep -q '^0$' || fail=1
-echo "--- Entfernen räumt die Vorschau weg"; curl -s -XDELETE $A/hits/BildClip1 >/dev/null; ls "$T/data/work/vorschau" | grep -q BildClip1 && fail=1
+echo "--- Gepostet → raus aus den Treffern, Vorschau weg, zählt fürs Limit"
+curl -s $A/state | python3 -c 'import json,sys; d=json.load(sys.stdin); assert all(h["clip"]["id"]!="BildClip1" for h in d["hits"]); assert [r["tiktok"]["status"] for r in d["recent"] if r["clip"]["id"]=="BildClip1"]==["gepostet_privat"]; assert d["posted"][0]["id"]=="BildClip1"; assert d["tiktok"]["uploads_24h"]==1; print("ok")' || fail=1
+ls "$T/data/work/vorschau" | grep -q BildClip1 && fail=1
 kill $BP $SP $TP 2>/dev/null
 [ $fail = 0 ] && echo "E2E BILD OK" || { echo "E2E BILD FEHLER"; tail -20 "$T/server.log"; }

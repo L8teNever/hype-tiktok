@@ -2,7 +2,8 @@
 <html lang="de">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0b0f">
   <title>hype-tiktok · Clip-Scout</title>
   <link rel="stylesheet" href="/style.css">
 </head>
@@ -10,7 +11,8 @@
   <!-- Passwort (nur wenn APP_PASSWORD gesetzt) -->
   <section id="lock" class="screen center hidden">
     <form id="lock-form" class="card narrow">
-      <h1>hype-tiktok</h1>
+      <div class="brand big"><span class="logo">▶</span>hype<span>tiktok</span></div>
+      <p class="muted">Clip-Scout ist gesperrt.</p>
       <input id="lock-pw" type="password" placeholder="Passwort" autocomplete="current-password">
       <button>Entsperren</button>
       <p id="lock-err" class="err"></p>
@@ -19,12 +21,19 @@
 
   <section id="app" class="screen hidden">
     <header>
-      <div class="brand">hype<span>tiktok</span></div>
-      <div id="status" class="status"></div>
-      <div class="actions">
-        <button id="poll" class="ghost">Jetzt prüfen</button>
-        <button id="claude-btn" class="ghost"></button>
+      <div class="bar">
+        <div class="brand"><span class="logo">▶</span>hype<span>tiktok</span></div>
+        <div id="status" class="status"></div>
+        <div class="actions">
+          <button id="poll" class="ghost" title="Kanäle jetzt nach neuen Clips durchsuchen">↻ <span class="lbl">Jetzt prüfen</span></button>
+          <button id="claude-btn" class="ghost"></button>
+        </div>
       </div>
+      <nav class="tabs">
+        <button data-tab="hits" class="active"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.6 6.6 19.5l1.2-6L3.3 9.3l6.1-.7z"/></svg><span>Treffer</span><span id="hit-count" class="count"></span></button>
+        <button data-tab="recent"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7v5l3 2M21 12a9 9 0 1 1-9-9 9 9 0 0 1 9 9z"/></svg><span>Verlauf</span></button>
+        <button data-tab="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg><span>Einstellungen</span></button>
+      </nav>
     </header>
 
     <!-- Claude-Login: claude auth login läuft im Container-Terminal -->
@@ -60,25 +69,25 @@
 
     <div id="warn" class="warn hidden"></div>
 
-    <nav class="tabs">
-      <button data-tab="hits" class="active">Treffer <span id="hit-count"></span></button>
-      <button data-tab="recent">Verlauf</button>
-      <button data-tab="settings">Einstellungen</button>
-    </nav>
-
     <main>
       <div id="tab-hits" class="tab">
         <div id="hits" class="grid"></div>
-        <p id="hits-empty" class="muted center-text hidden">Noch keine Treffer. Sobald Haiku <em>und</em> Sonnet einen neuen Clip spannend finden, taucht er hier auf.</p>
+        <p id="hits-empty" class="empty hidden"><span class="empty-icon">🎬</span>Noch keine Treffer. Sobald Haiku <em>und</em> Sonnet einen neuen Clip spannend finden, taucht er hier auf.</p>
       </div>
 
       <div id="tab-recent" class="tab hidden">
-        <p class="muted">Die letzten bewerteten Clips – links Vorfilter (Haiku), daneben gründliche Prüfung (Sonnet). ✓ = Ja, ✗ = Nein, · = nicht geprüft. Nur ✓ ✓ landet bei Treffer.</p>
+        <p class="muted intro">Die letzten bewerteten Clips – links Vorfilter (Haiku), daneben gründliche Prüfung (Sonnet). ✓ = Ja, ✗ = Nein, · = nicht geprüft. Nur ✓ ✓ landet bei Treffer.</p>
+        <div id="posted-box" class="hidden">
+          <h3>Auf TikTok</h3>
+          <div id="posted" class="list"></div>
+          <h3>Bewertet</h3>
+        </div>
         <div id="recent" class="list"></div>
       </div>
 
       <div id="tab-settings" class="tab hidden">
         <form id="settings" class="card">
+          <h3 class="sec"><span class="ic">📺</span>Kanäle &amp; Prüfung</h3>
           <label>Twitch-Kanäle <small>(einer pro Zeile, Name oder Link)</small>
             <textarea id="s-channels" rows="4" placeholder="papaplatte&#10;https://twitch.tv/montanablack88"></textarea>
           </label>
@@ -92,13 +101,13 @@
           <label class="check"><input type="checkbox" id="s-thumb"> Sonnet schaut sich den Clip an (9 Bilder + Ton als Text, sonst Vorschaubild)</label>
           <label class="check"><input type="checkbox" id="s-enabled"> Automatisch prüfen</label>
           <p class="muted" id="s-models"></p>
-          <div class="row">
+          <div class="row save-row">
             <button>Speichern</button>
             <span id="s-msg" class="muted"></span>
           </div>
         </form>
         <div class="card">
-          <h3>TikTok</h3>
+          <h3 class="sec"><span class="ic">🎵</span>TikTok</h3>
           <p id="ttw-info" class="muted"></p>
           <div id="ttw-form">
             <label>Login-Cookie deines Clip-Kontos
@@ -127,7 +136,17 @@
             <input id="s-tt-max" type="number" min="1" max="10">
           </label>
           <p class="muted"><span id="tt-msg"></span> <span id="tt-mode"></span></p>
-          <h4>VPN nach Hause (WireGuard)</h4>
+          <details class="howto">
+            <summary>Offizielle TikTok-API (nur Entwürfe, max. 5 am Tag)</summary>
+            <p id="tt-info" class="muted"></p>
+            <div class="row wrap tt-row">
+              <a id="tt-connect" class="btn" href="/api/tiktok/login">Mit TikTok verbinden</a>
+              <button id="tt-logout" class="ghost hidden">Trennen</button>
+            </div>
+          </details>
+        </div>
+        <div class="card">
+          <h3 class="sec"><span class="ic">🛡️</span>VPN nach Hause <small>WireGuard</small></h3>
           <p id="vpn-info" class="muted">Lädt …</p>
           <div id="vpn-form">
             <label>WireGuard-Konfiguration (aus der FritzBox)
@@ -149,21 +168,13 @@
           <div class="row wrap tt-row">
             <button id="vpn-save">VPN speichern</button>
             <button id="vpn-check" class="ghost hidden">Jetzt prüfen</button>
-            <button id="vpn-remove" class="ghost hidden">Entfernen</button>
+            <button id="vpn-remove" class="ghost danger hidden">Entfernen</button>
           </div>
-          <details class="howto">
-            <summary>Offizielle TikTok-API (nur Entwürfe, max. 5 am Tag)</summary>
-            <p id="tt-info" class="muted"></p>
-            <div class="row wrap tt-row">
-              <a id="tt-connect" class="btn" href="/api/tiktok/login">Mit TikTok verbinden</a>
-              <button id="tt-logout" class="ghost hidden">Trennen</button>
-            </div>
-          </details>
         </div>
         <div class="card">
-          <h3>Claude</h3>
+          <h3 class="sec"><span class="ic">✳️</span>Claude</h3>
           <p id="acc-info" class="muted"></p>
-          <button id="logout" class="ghost">Abmelden</button>
+          <button id="logout" class="ghost danger">Abmelden</button>
         </div>
       </div>
     </main>
@@ -188,9 +199,11 @@
         <h3>So würde es aussehen</h3>
         <div id="pv-plan"></div>
         <p class="muted small" id="pv-hint">Standbild aus dem Clip mit genau der Aufteilung, die beim Posten genommen wird. Die Einstellung gilt für den ganzen Clip.</p>
-        <button id="pv-play">▶ Ganzes Video ansehen</button>
         <p class="muted small" id="pv-vstatus"></p>
-        <button id="pv-close" class="ghost">Schließen</button>
+        <div class="pv-actions">
+          <button id="pv-play">▶ Ganzes Video ansehen</button>
+          <button id="pv-close" class="ghost">Schließen</button>
+        </div>
       </div>
     </div>
   </div>

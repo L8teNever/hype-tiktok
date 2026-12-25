@@ -265,7 +265,29 @@ pub async fn queue_hit(State(app): State<App>, Path(id): Path<String>) -> Result
 /// Uploads der letzten 24 Stunden (für das Tageslimit)
 pub fn uploads_last_day(st: &pipeline::PipelineState) -> u32 {
     let cutoff = now_unix().saturating_sub(86400);
-    st.hits.iter().filter(|h| h.tiktok.as_ref().is_some_and(|j| j.uploaded_at.is_some_and(|t| t >= cutoff))).count() as u32
+    let in_hits = st.hits.iter().filter(|h| h.tiktok.as_ref().is_some_and(|j| j.uploaded_at.is_some_and(|t| t >= cutoff))).count();
+    (in_hits + st.posted.iter().filter(|p| p.at >= cutoff).count()) as u32
+}
+
+/// Render-Reste eines Clips löschen (falls ein Upload abgebrochen ist)
+pub async fn forget_render(app: &App, clip_id: &str) {
+    let dir = app.cfg.work_dir().join("render");
+    let id = safe_id(clip_id);
+    for f in [format!("{id}.src.mp4"), format!("{id}.tiktok.mp4")] {
+        let _ = tokio::fs::remove_file(dir.join(f)).await;
+    }
+}
+
+/// hochgeladene Treffer aus der Liste nehmen und ihre Vorschau-Dateien löschen
+async fn sweep_posted(app: &App) {
+    let moved = app.state.lock().unwrap().sweep_posted();
+    if moved.is_empty() {
+        return;
+    }
+    pipeline::save_state(app);
+    for id in moved {
+        crate::bild::forget(app, &id).await;
+    }
 }
 
 fn set_job(app: &App, id: &str, status: &str, detail: &str) {
@@ -275,7 +297,7 @@ fn set_job(app: &App, id: &str, status: &str, detail: &str) {
         j.status = status.into();
         j.detail = detail.chars().take(300).collect();
         j.at = now_unix();
-        if ["im_postfach", "hochgeladen", "gepostet", "gepostet_privat"].contains(&status) {
+        if pipeline::UPLOADED.contains(&status) {
             j.uploaded_at = Some(now_unix());
         }
     }
@@ -296,6 +318,8 @@ pub async fn run_worker(app: App) {
             }
         }
     }
+    // schon hochgeladene Treffer (auch von vor diesem Update) aus der Liste nehmen
+    sweep_posted(&app).await;
     loop {
         let next = {
             let st = app.state.lock().unwrap();
@@ -343,6 +367,8 @@ pub async fn run_worker(app: App) {
             }
         }
         pipeline::save_state(&app);
+        // auf TikTok gelandet → raus aus den Treffern (Ergebnis steht dann im Verlauf)
+        sweep_posted(&app).await;
     }
 }
 

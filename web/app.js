@@ -166,7 +166,7 @@ function renderWarn() {
 
 function renderHits() {
   const hits = state.data.hits || [];
-  $("hit-count").textContent = hits.length ? `(${hits.length})` : "";
+  $("hit-count").textContent = hits.length ? String(hits.length) : "";
   $("hits-empty").classList.toggle("hidden", hits.length > 0);
   const tt = state.data.tiktok || {};
   const key = hits.map((h) => h.clip.id + ":" + (h.tiktok ? h.tiktok.status + h.tiktok.detail : "")).join(",") + (tt.connected ? "+" : "-");
@@ -179,23 +179,22 @@ function renderHits() {
       <a class="thumb" href="${esc(url)}" target="_blank" rel="noopener">
         ${c.thumbnail_url ? `<img src="${esc(safeUrl(c.thumbnail_url))}" alt="" loading="lazy">` : ""}
         <span class="badge">${Math.round(c.duration || 0)} s · ${fmtViews(c.view_count)} Views</span>
+        <span class="chan">${esc(c.broadcaster_name)}</span>
         ${v2.score ? `<span class="badge score">${esc(v2.score)}/10</span>` : ""}
       </a>
       <div class="body">
         <h3><a href="${esc(url)}" target="_blank" rel="noopener">${esc(c.title)}</a></h3>
-        <div class="meta">${esc(c.broadcaster_name)}${c.game ? " · " + esc(c.game) : ""} · ${ago(c.created_at)}${c.creator_name ? " · geclippt von " + esc(c.creator_name) : ""}</div>
+        <div class="meta">${c.game ? esc(c.game) + " · " : ""}${ago(c.created_at)}${c.creator_name ? " · geclippt von " + esc(c.creator_name) : ""}</div>
         <div class="why">${esc(v2.grund)}${v2.gesehen ? ` <span class="seen" title="Das hat Sonnet vom Clip gesehen">👁 ${esc(v2.gesehen)}</span>` : ""}</div>
         ${v2.tiktok_idee ? `<div class="idea">💡 ${esc(v2.tiktok_idee)}</div>` : ""}
         ${cutLine(v2.schnitt)}
         ${bildLine(v2.bild)}
+        ${v1.grund ? `<div class="pre"><span>Vorfilter</span> ${esc(v1.grund)}</div>` : ""}
         ${ttLine(h)}
         <div class="foot">
-          <span class="pre" title="Vorfilter">Vorfilter: ${esc(v1.grund)}</span>
-          <span class="btns">
-            <button class="ghost small" data-pv="${esc(c.id)}">📱 Vorschau</button>
-            ${ttButton(h)}
-            <button class="ghost small" data-del="${esc(c.id)}">Entfernen</button>
-          </span>
+          ${ttButton(h)}
+          <button class="ghost" data-pv="${esc(c.id)}">📱 Vorschau</button>
+          <button class="ghost danger icon" data-del="${esc(c.id)}" title="Entfernen" aria-label="Entfernen">🗑</button>
         </div>
       </div>
     </article>`;
@@ -336,21 +335,26 @@ function ttButton(h) {
   if (!tt.ready) return "";
   const j = h.tiktok;
   if (j && ["wartet", "laedt", "schneidet", "hochladen"].includes(j.status)) return "";
-  const label = j ? (j.status === "fehler" ? "Nochmal zu TikTok" : "Erneut zu TikTok") : "Zu TikTok";
-  return `<button class="small" data-tt="${esc(h.clip.id)}">${label}</button>`;
+  const label = j ? (j.status === "fehler" ? "↻ Nochmal" : "⬆ Erneut posten") : "⬆ Zu TikTok";
+  return `<button class="tt-go" data-tt="${esc(h.clip.id)}" title="Zu TikTok hochladen">${label}</button>`;
 }
 
 $("hits").onclick = async (e) => {
-  const d = e.target.dataset || {};
+  const btn = e.target.closest("[data-pv],[data-tt],[data-del]");
+  if (!btn) return;
+  const d = btn.dataset;
   if (d.pv) return openPreview(d.pv);
   if (d.tt) {
-    e.target.disabled = true;
+    btn.disabled = true;
     try { await api(`/hits/${encodeURIComponent(d.tt)}/tiktok`, { method: "POST" }); }
     catch (err) { alert(err.message); }
     return refresh();
   }
   if (!d.del) return;
-  await api(`/hits/${encodeURIComponent(d.del)}`, { method: "DELETE" }).catch(() => {});
+  const h = (state.data.hits || []).find((x) => x.clip.id === d.del);
+  if (!confirm(`„${h ? h.clip.title : "Treffer"}“ wirklich löschen?\n\nDer Treffer kommt komplett weg – mit Vorschau, Video und Verlauf-Eintrag. Er taucht auch nicht wieder auf.`)) return;
+  try { await api(`/hits/${encodeURIComponent(d.del)}`, { method: "DELETE" }); }
+  catch (err) { alert(err.message); }
   refresh();
 };
 
@@ -482,6 +486,13 @@ function verdictCell(v, label, skipped) {
 }
 
 function renderRecent() {
+  const posted = state.data.posted || [];
+  $("posted-box").classList.toggle("hidden", !posted.length);
+  $("posted").innerHTML = posted.map((p) => `<div class="item posted">
+      <div><b>${esc(p.title)}</b>
+        <div class="reason">${esc(p.channel)} · ${esc(TT_LABEL[p.status] || p.status)} · ${esc(p.detail)}</div></div>
+      <span class="when">${ago(p.at)}</span>
+    </div>`).join("");
   const list = state.data.recent || [];
   const m1 = modelLabel(0, "haiku"), m2 = modelLabel(1, "sonnet");
   $("recent").innerHTML = list.length ? list.map((e) => {
@@ -490,7 +501,7 @@ function renderRecent() {
       ${verdictCell(e.stage1, m1)}${verdictCell(e.stage2, m2, true)}
       <div><a href="${esc(safeUrl(c.url))}" target="_blank" rel="noopener">${esc(c.title)}</a>
         <div class="reason">${esc(c.broadcaster_name)} · ${fmtViews(c.view_count)} Views · ${esc(last.grund)}</div></div>
-      <span class="when">${ago(e.checked_at)}</span>
+      <span class="when">${e.tiktok && TT_LABEL[e.tiktok.status] ? `<span class="chip">${esc(TT_LABEL[e.tiktok.status])}</span>` : ""}${ago(e.checked_at)}</span>
     </div>`;
   }).join("") : `<p class="muted">Noch nichts bewertet.</p>`;
 }
