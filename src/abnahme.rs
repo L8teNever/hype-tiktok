@@ -140,7 +140,9 @@ pub async fn pruefen(app: &App, clip: &Clip, src: &Path, video: &Path, bild: &Bi
     if let Err(e) = tokio::fs::create_dir_all(&dir).await {
         return nein(format!("Arbeitsordner fehlt ({e})"));
     }
-    let dauer = crate::video::probe_duration(video).await.unwrap_or(clip.duration);
+    // Outro hinten (immer gleich, kein Fehler) – nur den Inhalt davor zeigen
+    let outro = crate::tiktok::outro(app).await.map(|(_, l)| l).unwrap_or(0.0);
+    let dauer = crate::video::probe_duration(video).await.map(|d| (d - outro).max(1.0)).unwrap_or(clip.duration);
     let tafel = crate::video::contact_sheet(app, video, &dir.join("tafel.jpg"), dauer, 3, 360).await;
     let mitte = crate::video::still(app, video, &dir.join("mitte.jpg"), dauer * 0.45).await;
     let quelle = crate::video::contact_sheet(app, src, &dir.join("quelle.jpg"), crate::video::probe_duration(src).await.unwrap_or(dauer), 3, 480)

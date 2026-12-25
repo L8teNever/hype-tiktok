@@ -184,6 +184,20 @@ pub async fn still(app: &App, src: &Path, dest: &Path, at: f64) -> anyhow::Resul
     crate::tiktok::run_cmd(cmd, "ffmpeg (Standbild)", 60).await
 }
 
+/// hat die Datei eine Tonspur? (ffprobe)
+pub async fn has_audio(src: &Path) -> bool {
+    let Ok(out) = tokio::process::Command::new("ffprobe")
+        .args(["-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0"])
+        .arg(src)
+        .kill_on_drop(true)
+        .output()
+        .await
+    else {
+        return false;
+    };
+    !String::from_utf8_lossy(&out.stdout).trim().is_empty()
+}
+
 /// Länge einer Videodatei per ffprobe (liegt beim ffmpeg-Paket dabei)
 pub async fn probe_duration(src: &Path) -> Option<f64> {
     let out = tokio::process::Command::new("ffprobe")

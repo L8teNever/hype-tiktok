@@ -661,14 +661,57 @@ async fn render(
     if let Some(t) = &ton {
         graph = format!("{graph};{t}");
     }
+    let outro = outro(app).await;
     let mut cmd = tokio::process::Command::new(&app.cfg.ffmpeg_bin);
-    cmd.args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
-        .arg(src)
-        .args(["-filter_complex", &graph, "-map", "[v]", "-map", if ton.is_some() { "[a]" } else { "0:a?" }])
+    cmd.args(["-hide_banner", "-loglevel", "error", "-y"]);
+    let (v, a);
+    if let Some((datei, laenge)) = &outro {
+        // Outro hinten dran: beide Teile auf dasselbe Format bringen, dann aneinanderhängen (nur feste Werte, keine fremden Texte)
+        let haupt_ton = if ton.is_some() {
+            "[a]".to_string()
+        } else if crate::video::has_audio(src).await {
+            "[0:a]".to_string()
+        } else {
+            // ohne Ton: kurze Stille, concat füllt bis zum Ende des Bilds auf
+            graph = format!("{graph};anullsrc=r=44100:cl=stereo,atrim=duration=0.1[stille]");
+            "[stille]".to_string()
+        };
+        let outro_ton = if crate::video::has_audio(FsPath::new(datei)).await {
+            "[1:a]".to_string()
+        } else {
+            graph = format!("{graph};anullsrc=r=44100:cl=stereo,atrim=duration=0.1[ostille]");
+            "[ostille]".to_string()
+        };
+        graph = format!(
+            "{graph};[v]fps=30,setsar=1,format=yuv420p[hv];{haupt_ton}{AFMT}[ha];\
+             [1:v]scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,fps=30,setsar=1,format=yuv420p[ov];\
+             {outro_ton}{AFMT}[oa];[hv][ha][ov][oa]concat=n=2:v=1:a=1[vo][ao]"
+        );
+        // Gesamtlänge bleibt ≤ 180 s
+        cmd.args(["-t", &format!("{:.2}", (180.0 - laenge).max(5.0))]).arg("-i").arg(src).arg("-i").arg(datei);
+        (v, a) = ("[vo]", "[ao]");
+    } else {
+        cmd.arg("-t").arg("180").arg("-i").arg(src);
+        (v, a) = ("[v]", if ton.is_some() { "[a]" } else { "0:a?" });
+    }
+    cmd.args(["-filter_complex", &graph, "-map", v, "-map", a])
         .args(["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-r", "30", "-c:a", "aac", "-b:a", "160k", "-ar", "44100"])
-        .args(["-movflags", "+faststart", "-t", "180"])
+        .args(["-movflags", "+faststart"])
         .arg(out);
     run_cmd(cmd, "ffmpeg", 900).await
+}
+
+/// Ton beider Teile gleich machen (concat braucht gleiches Format)
+const AFMT: &str = "aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo";
+
+/// Outro (Datei, Länge in s), wenn eingeschaltet und vorhanden
+pub async fn outro(app: &App) -> Option<(String, f64)> {
+    if !app.state.lock().unwrap().settings.outro || app.cfg.outro_file.is_empty() {
+        return None;
+    }
+    let datei = app.cfg.outro_file.clone();
+    let laenge = crate::video::probe_duration(FsPath::new(&datei)).await?;
+    Some((datei, laenge))
 }
 
 /// Größen für den Chunk-Upload: (chunk_size, Anzahl) – der Rest kommt in den letzten Chunk

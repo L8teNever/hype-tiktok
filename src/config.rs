@@ -32,6 +32,8 @@ pub struct Config {
     pub tiktok_auth: String,
     pub ytdlp_bin: String,
     pub ffmpeg_bin: String,
+    /// Outro-Video (Hochformat), wird hinten angehängt; leer = keins
+    pub outro_file: String,
     /// Befehl für den Browser-Upload (inoffiziell, eigenes Clip-Konto); Argumente werden angehängt
     pub tiktok_web_cmd: String,
     /// whisper.cpp für das Transkript des Clip-Tons (Sonnet-Prüfung)
@@ -72,6 +74,7 @@ impl Config {
             tiktok_auth: var("TIKTOK_AUTH_URL").unwrap_or_else(|| "https://www.tiktok.com/v2/auth/authorize/".into()),
             ytdlp_bin: var("YTDLP_BIN").unwrap_or_else(|| "yt-dlp".into()),
             ffmpeg_bin: var("FFMPEG_BIN").unwrap_or_else(|| "ffmpeg".into()),
+            outro_file: var("OUTRO_FILE").unwrap_or_else(|| "/opt/hype/outro.mp4".into()),
             tiktok_web_cmd: var("TIKTOK_WEB_CMD").unwrap_or_else(|| "xvfb-run -a node /opt/tiktok-web/tiktok-web.mjs".into()),
             whisper_bin: var("WHISPER_BIN").unwrap_or_else(|| "whisper-cli".into()),
             whisper_model: var("WHISPER_MODEL").unwrap_or_else(|| "/opt/whisper/ggml-base.bin".into()),

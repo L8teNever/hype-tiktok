@@ -78,6 +78,9 @@
 - „⚡ Jetzt posten“ an wartenden Treffern: `POST /api/hits/{id}/tiktok?sofort=1` → `TikTokJob.sofort` (auto aus, also ohne
   Endkontrolle wie der Knopf): Worker nimmt ihn zuerst und ignoriert das Tageslimit (nur Browser-Modus; API-Grenze ist TikToks).
 - Einstellung `tiktok_privat` (Standard aus): aus = der TikTok-Knopf postet öffentlich, an = „Nur ich“. `tiktok_auto` bleibt aus.
+- Outro (Einstellung `outro`, Standard an): `assets/outro.mp4` liegt im Image als `/opt/hype/outro.mp4` (`OUTRO_FILE`, leer = keins).
+  `tiktok::render` hängt es per `concat` an (beide Teile 1080×1920/30 fps/yuv420p, Ton 44,1 kHz Stereo; ohne Ton im Clip
+  bzw. Outro → Stille), Hauptteil dann auf 180 s minus Outro gekürzt. Die Endkontrolle (`abnahme.rs`) schaut nur den Hauptteil an.
 - TikTok-API kann nur Entwürfe (inbox, max. 5 ungepostete/24 h), keine Beschreibung. Direkt gepostet wird nur im
   Browser-Modus (inoffiziell, eigenes Clip-Konto, Grenze = Einstellung `tiktok_max_day`, 1–500, gilt auch für den Knopf). Regeln dort: Cookie nie loggen/zurückgeben,
   bei „privat“ abbrechen statt öffentlich posten, Erfolg nur bei eindeutigem Signal, kein Captcha-Lösen, keine Wiederholungsschleifen.

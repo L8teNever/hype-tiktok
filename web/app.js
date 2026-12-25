@@ -441,6 +441,7 @@ function renderTikTok() {
   $("auto-btn").classList.toggle("on", !!s.tiktok_auto);
   $("s-tt-privat").checked = s.tiktok_privat === true;
   $("s-tt-ut").checked = s.untertitel !== false;
+  $("s-tt-outro").checked = s.outro !== false;
   $("s-tt-zensur").checked = s.zensieren !== false;
   renderLehren();
 }
@@ -595,7 +596,7 @@ function fillSettings() {
 }
 $("settings").oninput = () => { state.settingsDirty = true; };
 // TikTok-Einstellungen speichern sofort
-["s-tt-auto", "s-tt-max", "s-tt-privat", "s-tt-ut", "s-tt-zensur"].forEach((id) => {
+["s-tt-auto", "s-tt-max", "s-tt-privat", "s-tt-ut", "s-tt-outro", "s-tt-zensur"].forEach((id) => {
   $(id).onchange = async () => {
     try {
       state.data = await api("/settings", { method: "PUT", body: {
@@ -603,6 +604,7 @@ $("settings").oninput = () => { state.settingsDirty = true; };
         tiktok_max_day: Math.min(500, Math.max(1, Number($("s-tt-max").value) || 3)),
         tiktok_privat: $("s-tt-privat").checked,
         untertitel: $("s-tt-ut").checked,
+        outro: $("s-tt-outro").checked,
         zensieren: $("s-tt-zensur").checked,
       } });
       $("tt-msg").textContent = "Gespeichert ✓";

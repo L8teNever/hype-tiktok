@@ -44,6 +44,7 @@ RUN apt-get update \
  && npm cache clean --force \
  && rm -rf /var/lib/apt/lists/*
 COPY scripts/tiktok-web.mjs /opt/tiktok-web/tiktok-web.mjs
+COPY assets/outro.mp4 /opt/hype/outro.mp4
 WORKDIR /
 
 # 4) VPN nur für den TikTok-Browser: wireproxy (WireGuard im Userspace → SOCKS5, kein NET_ADMIN, Host bleibt unberührt)
