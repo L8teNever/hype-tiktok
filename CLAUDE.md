@@ -26,12 +26,12 @@
 - Nacktheit (auch Spielfiguren/Avatare) verstößt gegen TikTok-Richtlinien: Sonnet meldet `nacktheit` (Prompt `NUDITY`),
   `reject_nudity` macht daraus immer „kein Treffer“ (kein 2. Blick, kein Schnitt; im VOD-Ausschnitt → ganz verwerfen).
   Haiku sortiert eindeutige Titel schon vorher aus.
-- `bild.rs`: Sonnet wählt das Hochformat (`bild`: ganz / zoom x,y,zoom / geteilt mit Facecam-Rechteck, Text im Video, plan).
+- `bild.rs`: Sonnet wählt das Hochformat (`bild`: ganz / zoom x,y,zoom / geteilt mit Facecam-Rechteck, plan). Kein Clip-Titel im Video (Wunsch des Nutzers).
   „geteilt“ (Cam 1080×720 oben, Spiel 1080×1200 unten, wie Twitchs Hochkant-Clips) ist laut Prompt Standard bei Spiel-Clips mit fester Facecam.
   Wie `schnitt`: Modellwert wird in `parse_verdict` entfernt, nur `bild::parse` setzt ihn (Prozent → 0..1, geklemmt, Unsinn → „ganz“).
-  Ein Filter (`bild::filter`, nur aus Zahlen gebaut, Text per `textfile`+`expansion=none`) für Upload und Vorschau.
-  Textblock (Kanal + Text) endet immer bei y 1344; bei ganz/zoom/Ausschnitt rückt das Bild per `fg_y` nach oben, bis es
-  über dem Text endet (nie über `OBEN_MIN`; zu hohe Bilder liegen mittig, Text dann im Bild). Untertitel-Unterkante knapp darüber (`force_style=MarginV`).
+  Ein Filter (`bild::filter`, nur aus Zahlen gebaut) für Upload und Vorschau.
+  Unten steht nur `twitch.tv/<Kanal>` (immer y 1344); bei ganz/zoom/Ausschnitt rückt das Bild per `fg_y` nach oben, bis es
+  über dem Text endet (nie über `OBEN_MIN`; zu hohe Bilder liegen mittig, Text dann im Bild). Untertitel-Unterkante bei jedem Layout gleich direkt darüber (`UT_UNTEN`, `force_style=MarginV`).
   Vorschau `GET /api/hits/{id}/preview`: Standbild der Clip-Mitte (`work/vorschau/<id>.src.jpg`, sonst Twitch-Vorschaubild) → JPEG.
   Ganzes Video: `POST /api/hits/{id}/preview/video` startet `tiktok::fetch_and_render` (gleicher Weg wie der Upload, inkl. Schnitt)
   im Hintergrund (eins gleichzeitig, Status per GET), Ergebnis `work/vorschau/<id>.mp4` (max. 4, älteste weg), `GET .../preview.mp4` mit Range
@@ -45,7 +45,7 @@
   gerenderte Vorschauen werden beim Start verworfen.
 - Untertitel (`untertitel.rs`, Einstellung `untertitel`, Standard an): Twitch liefert keine, daher whisper.cpp auf der
   gerenderten Quelle (`-l auto -ml 1 -sow -osrt` → ein Wort je SRT-Zeile) → max. 3 Wörter/22 Zeichen je Einblendung → ASS
-  (DejaVu Sans, Unterkante y 1190) → `subtitles=filename=` in `bild::filter` (nur Upload/Video-Vorschau, nicht Standbild).
+  (DejaVu Sans, Unterkante per `bild::UT_UNTEN`) → `subtitles=filename=` in `bild::filter` (nur Upload/Video-Vorschau, nicht Standbild).
   Transkript ist fremder Text: gesäubert (nur Buchstaben/Zahlen/Satzzeichen), Whisper-Halluzinationen (`ERFUNDEN`) fliegen raus,
   in die Filterkette kommt nur der Pfad (`pfad_ok`). Fehler/kein Whisper → Video ohne Untertitel, nie Abbruch.
   Hat der Stream eigene eingebrannte Untertitel, setzt Sonnet `bild.untertitel_im_bild` (nur echtes true, auch per Opus-Vorschlag)

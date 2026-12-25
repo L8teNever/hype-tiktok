@@ -343,7 +343,7 @@ function openPreview(id) {
   $("pv-text").textContent = web.connected
     ? `${p.text || ""} ${(p.tags || []).map((t) => "#" + t).join(" ")}`
     : "(Ohne Browser-Modus kommt das Video als Entwurf ins Postfach – die Beschreibung schreibst du dann in der App.)";
-  $("pv-plan").innerHTML = `<b>${esc(bildName(b))}</b>${b && b.plan ? "<br>" + esc(b.plan) : ""}${b && b.text ? `<br>Text im Video: „${esc(b.text.replace(/\n/g, " "))}“` : ""}`;
+  $("pv-plan").innerHTML = `<b>${esc(bildName(b))}</b>${b && b.plan ? "<br>" + esc(b.plan) : ""}`;
   $("pv").classList.remove("hidden");
 }
 // Vorschaubild per fetch: Kopfzeile X-Ausschnitt sagt, ob auf dem Standbild nur der sichtbare Teil (Rest schwarz) gezeigt wird
@@ -357,7 +357,7 @@ async function loadPreviewImg(id, b) {
     const blob = await r.blob();
     if (pvId !== id) return;
     if (r.headers.get("X-Ausschnitt") === "1") {
-      $("pv-plan").innerHTML = `<b>Nur der sichtbare Teil, groß</b><br>Solange das Bild sonst fast nur schwarz ist, wird nur der Bereich mit Inhalt (z. B. die Facecam) groß gezeigt.${b && b.text ? `<br>Text im Video: „${esc(b.text.replace(/\n/g, " "))}“` : ""}`;
+      $("pv-plan").innerHTML = `<b>Nur der sichtbare Teil, groß</b><br>Solange das Bild sonst fast nur schwarz ist, wird nur der Bereich mit Inhalt (z. B. die Facecam) groß gezeigt.`;
     }
     img.src = URL.createObjectURL(blob);
   } catch {

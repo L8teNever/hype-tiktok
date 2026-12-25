@@ -549,10 +549,7 @@ async fn endkontrolle(
             return Ok(None);
         }
         let Some(mut neu) = u.bild else { return Ok(Some(u.grund)) };
-        // Text/Plan behalten, wenn Opus nur das Layout ändert
-        if neu.text.is_empty() {
-            neu.text = bild.text.clone();
-        }
+        // Plan setzen, wenn Opus keinen mitschickt
         if neu.plan.is_empty() {
             neu.plan = format!("von der Endkontrolle geändert: {}", u.grund.chars().take(200).collect::<String>());
         }
@@ -636,10 +633,9 @@ async fn render(
     bild: &crate::bild::Bild,
     q: &Quelle,
 ) -> anyhow::Result<()> {
-    let files = crate::bild::write_text_files(bild, out).await?;
     // eigene Untertitel im Stream → unsere weglassen (Piepen bleibt)
     let ass = if bild.untertitel_im_bild { None } else { q.ton.ass.as_deref() };
-    let mut graph = crate::bild::filter(bild, q.aus.as_ref(), ass, channel, crate::bild::font(), &files);
+    let mut graph = crate::bild::filter(bild, q.aus.as_ref(), ass, channel, crate::bild::font());
     // Schimpfwörter überpiepen (Spannen kommen nur vor, wenn Ton erkannt wurde, also eine Tonspur da ist)
     let ton = crate::untertitel::ton_filter(&q.ton.piep);
     if let Some(t) = &ton {
@@ -652,11 +648,7 @@ async fn render(
         .args(["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-r", "30", "-c:a", "aac", "-b:a", "160k", "-ar", "44100"])
         .args(["-movflags", "+faststart", "-t", "180"])
         .arg(out);
-    let res = run_cmd(cmd, "ffmpeg", 900).await;
-    for p in files {
-        let _ = tokio::fs::remove_file(p).await;
-    }
-    res
+    run_cmd(cmd, "ffmpeg", 900).await
 }
 
 /// Größen für den Chunk-Upload: (chunk_size, Anzahl) – der Rest kommt in den letzten Chunk

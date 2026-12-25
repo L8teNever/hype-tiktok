@@ -121,8 +121,8 @@ Lass \"bild\" weg, wenn der Clip an sich nicht gut genug ist.\n\n{}\n\nFormat: {
 Dateien im Arbeitsordner, sieh sie dir mit Read an:\n- tafel.jpg: 9 Bilder gleichmäßig über das fertige Video (Zeit oben links)\n\
 - mitte.jpg: ein Bild des fertigen Videos in voller Größe{quelle_txt}\n\n\
 Prüfe:\n1. Gut genug? Lohnt sich das als TikTok (Moment verständlich, unterhaltsam, nicht langweilig)?\n\
-2. Sieht es sauber aus? Nichts Wichtiges abgeschnitten (Köpfe, Gesicht, Spielgeschehen), kein Titel/Untertitel über \
-eingeblendeter Schrift oder Gesichtern, keine doppelten Untertitel (hat der Streamer eigene im Bild, \
+2. Sieht es sauber aus? Nichts Wichtiges abgeschnitten (Köpfe, Gesicht, Spielgeschehen), kein Kanal-Hinweis/Untertitel über \
+eingeblendeter Schrift oder Gesichtern, unten steht absichtlich nur twitch.tv/<Kanal>, kein Clip-Titel (das ist kein Fehler), keine doppelten Untertitel (hat der Streamer eigene im Bild, \
 schlage dasselbe bild mit \"untertitel_im_bild\": true vor), keine großen schwarzen oder leeren Flächen, Facecam bei \"geteilt\" richtig getroffen, \
 Text lesbar und passend.\n\n{neu}{lehren}\n\n\
 Antwortformat:\n{{\"posten\": true|false, \"grund\": \"1–2 Sätze, deutsch\", \"bild\": {{…}} (optional, siehe oben), \
