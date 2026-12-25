@@ -221,7 +221,10 @@ async fn transcribe(app: &App, src: &Path, dir: &Path, max_s: u64, timed: bool) 
         .arg(&base)
         .arg("-f")
         .arg(&wav);
-    let res = crate::tiktok::run_cmd(cmd, "whisper", 120 + max_s).await;
+    let res = {
+        let _platz = app.rechnen.acquire().await?;
+        crate::tiktok::run_cmd(cmd, "whisper", 120 + max_s).await
+    };
     let _ = tokio::fs::remove_file(&wav).await;
     res?;
     let file = base.with_extension(if timed { "srt" } else { "txt" });

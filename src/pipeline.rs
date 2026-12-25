@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::time::Duration;
+use std::sync::Arc;
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -57,6 +58,15 @@ pub struct Settings {
     /// Schimpfwörter im Ton überpiepen und in den Untertiteln ausixen
     #[serde(default = "default_true")]
     pub zensieren: bool,
+    /// so viele Clips prüft Claude gleichzeitig (1–20)
+    #[serde(default = "default_parallel")]
+    pub parallel: u32,
+}
+
+pub const PARALLEL_MAX: u32 = 20;
+
+fn default_parallel() -> u32 {
+    10
 }
 
 fn default_tiktok_max() -> u32 {
@@ -312,6 +322,7 @@ impl PipelineState {
                 tiktok_privat: false,
                 untertitel: true,
                 zensieren: true,
+                parallel: default_parallel(),
             },
             seen: HashMap::new(),
             since: HashMap::new(),
@@ -426,73 +437,92 @@ async fn poll(app: &App, settings: &Settings) -> anyhow::Result<()> {
     crate::moment::beste_zuerst(&mut fresh);
     app.twitch.fill_games(cfg, &mut fresh).await;
 
-    // 2) Haiku sortiert vor, 3) Sonnet prüft die Kandidaten
-    for batch in fresh.chunks(BATCH) {
-        phase(app, &format!("{} prüft {} neue Clips", cfg.stage1_model, batch.len()));
-        let verdicts = match stage1(app, settings, batch).await {
-            Ok(v) => v,
-            Err(e) => {
-                errors.push(format!("Vorfilter: {e}"));
-                continue; // nicht als gesehen markieren → nächster Poll versucht es nochmal
+    // 2) Haiku sortiert vor – alle Pakete gleichzeitig
+    let fresh = Arc::new(fresh);
+    if !fresh.is_empty() {
+        phase(app, &format!("{} prüft {} neue Clips", cfg.stage1_model, fresh.len()));
+    }
+    let mut vor = tokio::task::JoinSet::new();
+    for (nr, batch) in fresh.chunks(BATCH).enumerate() {
+        let (app, settings, batch) = (app.clone(), settings.clone(), batch.to_vec());
+        vor.spawn(async move { (nr, stage1(&app, &settings, &batch).await) });
+    }
+    let mut verdicts: HashMap<String, Verdict> = HashMap::new();
+    let mut vorgefiltert = vec![false; fresh.len().div_ceil(BATCH)];
+    while let Some(r) = vor.join_next().await {
+        match r {
+            Ok((nr, Ok(v))) => {
+                verdicts.extend(v);
+                vorgefiltert[nr] = true;
             }
-        };
-        for clip in batch {
-            let v1 = verdicts.get(&clip.id).cloned();
-            let mut entry = Entry { clip: clip.clone(), stage1: v1.clone(), stage2: None, checked_at: now_unix(), hit: false, tiktok: None, doppelt_von: None, auch: 0 };
-            // dieselbe Szene wie ein vorhandener Treffer → nicht noch einmal prüfen, nur beim Treffer mitzählen
-            let doppelt = if v1.as_ref().is_some_and(|v| v.interessant) {
-                let m = crate::moment::Moment::of(clip);
-                let st = app.state.lock().unwrap();
-                st.momente.iter().find(|x| crate::moment::gleich(x, &m)).map(|x| x.verweis())
-            } else {
-                None
-            };
-            if let Some(d) = doppelt {
-                let mut st = app.state.lock().unwrap();
-                if let Some(h) = st.hits.iter_mut().find(|h| h.clip.id == d.id) {
-                    h.auch += 1;
+            // nicht als gesehen markieren → nächster Poll versucht es nochmal
+            Ok((_, Err(e))) => errors.push(format!("Vorfilter: {e}")),
+            Err(e) => errors.push(format!("Vorfilter abgebrochen: {e}")),
+        }
+    }
+
+    // 3) Sonnet prüft die Kandidaten parallel. Clips derselben Szene bilden eine Gruppe und laufen darin nacheinander
+    //    (bester zuerst) – sonst würden zwei Clips einer Szene gleichzeitig geprüft und beide zum Treffer.
+    let mut gruppen: Vec<Vec<usize>> = Vec::new();
+    for (i, clip) in fresh.iter().enumerate() {
+        if !vorgefiltert[i / BATCH] {
+            continue;
+        }
+        let v1 = verdicts.get(&clip.id).cloned();
+        if !v1.as_ref().is_some_and(|v| v.interessant) {
+            eintragen(app, settings, Entry::neu(clip, v1));
+            continue;
+        }
+        let m = crate::moment::Moment::of(clip);
+        match gruppen.iter_mut().find(|g| g.iter().any(|&j| crate::moment::gleich(&crate::moment::Moment::of(&fresh[j]), &m))) {
+            Some(g) => g.push(i),
+            None => gruppen.push(vec![i]),
+        }
+    }
+    save(app);
+    let plaetze = Arc::new(tokio::sync::Semaphore::new(settings.parallel.clamp(1, PARALLEL_MAX) as usize));
+    let mut pruefungen = tokio::task::JoinSet::new();
+    for gruppe in gruppen {
+        let (app, settings, fresh, plaetze) = (app.clone(), settings.clone(), fresh.clone(), plaetze.clone());
+        let v1s: Vec<Option<Verdict>> = gruppe.iter().map(|&i| verdicts.get(&fresh[i].id).cloned()).collect();
+        pruefungen.spawn(async move {
+            let mut fehler = Vec::new();
+            for (&i, v1) in gruppe.iter().zip(v1s) {
+                let clip = &fresh[i];
+                let mut entry = Entry::neu(clip, v1);
+                if als_doppelt(&app, clip, &mut entry) {
+                    continue;
                 }
-                st.seen.insert(clip.id.clone(), now_unix());
-                tracing::info!("Clip {}: gleiche Szene wie Treffer {} – übersprungen", clip.id, d.id);
-                entry.doppelt_von = Some(d);
-                st.recent.insert(0, entry);
-                st.recent.truncate(KEEP_RECENT);
-                continue;
-            }
-            if v1.as_ref().is_some_and(|v| v.interessant) {
-                phase(app, &format!("{} schaut sich „{}“ an", cfg.stage2_model, clip.title));
-                let geschwister = crate::moment::geschwister(clip, &fresh);
-                match stage2(app, settings, clip, &geschwister).await {
+                let res = {
+                    let Ok(_platz) = plaetze.acquire().await else { break };
+                    let n = settings.parallel.clamp(1, PARALLEL_MAX) as usize - plaetze.available_permits();
+                    phase(&app, &if n > 1 {
+                        format!("{} prüft {n} Clips gleichzeitig", app.cfg.stage2_model)
+                    } else {
+                        format!("{} schaut sich „{}“ an", app.cfg.stage2_model, clip.title)
+                    });
+                    let geschwister = crate::moment::geschwister(clip, &fresh);
+                    stage2(&app, &settings, clip, &geschwister).await
+                };
+                match res {
                     Ok(v2) => {
                         entry.hit = v2.interessant;
                         entry.stage2 = Some(v2);
+                        eintragen(&app, &settings, entry);
                     }
-                    Err(e) => {
-                        errors.push(format!("Prüfung „{}“: {e}", clip.title));
-                        continue;
-                    }
+                    // nicht als gesehen markieren → nächster Poll prüft nochmal
+                    Err(e) => fehler.push(format!("Prüfung „{}“: {e}", clip.title)),
                 }
+                save(&app);
             }
-            let mut st = app.state.lock().unwrap();
-            st.seen.insert(clip.id.clone(), now_unix());
-            if entry.hit {
-                let mut hit = entry.clone();
-                // automatisch zu TikTok, solange das Tageslimit nicht erreicht ist
-                if settings.tiktok_auto && crate::tiktok::ready(app) {
-                    let queued = st.hits.iter().filter(|h| h.tiktok.as_ref().is_some_and(|j| j.busy())).count() as u32;
-                    if crate::tiktok::uploads_last_day(&st) + queued < settings.tiktok_max_day {
-                        hit.tiktok = Some(TikTokJob { auto: true, ..TikTokJob::new("wartet", "automatisch eingereiht – Endkontrolle vor dem Posten") });
-                        app.tiktok_wake.notify_one();
-                    }
-                }
-                let m = crate::moment::Moment::mit_schnitt(clip, hit.stage2.as_ref().and_then(|v| v.schnitt.as_ref()));
-                st.momente.push(m);
-                st.hits.insert(0, hit);
-            }
-            st.recent.insert(0, entry);
-            st.recent.truncate(KEEP_RECENT);
+            fehler
+        });
+    }
+    while let Some(r) = pruefungen.join_next().await {
+        match r {
+            Ok(f) => errors.extend(f),
+            Err(e) => errors.push(format!("Prüfung abgebrochen: {e}")),
         }
-        save(app);
     }
 
     let mut st = app.state.lock().unwrap();
@@ -503,6 +533,52 @@ async fn poll(app: &App, settings: &Settings) -> anyhow::Result<()> {
     st.since.retain(|k, _| settings.channels.contains(k));
     drop(st);
     if errors.is_empty() { Ok(()) } else { anyhow::bail!(errors.join(" · ")) }
+}
+
+impl Entry {
+    fn neu(clip: &Clip, stage1: Option<Verdict>) -> Self {
+        Entry { clip: clip.clone(), stage1, stage2: None, checked_at: now_unix(), hit: false, tiktok: None, doppelt_von: None, auch: 0 }
+    }
+}
+
+/// Dieselbe Szene wie ein vorhandener Treffer → nicht noch einmal prüfen, nur beim Treffer mitzählen (true = erledigt)
+fn als_doppelt(app: &App, clip: &Clip, entry: &mut Entry) -> bool {
+    let m = crate::moment::Moment::of(clip);
+    let mut st = app.state.lock().unwrap();
+    let Some(d) = st.momente.iter().find(|x| crate::moment::gleich(x, &m)).map(|x| x.verweis()) else {
+        return false;
+    };
+    if let Some(h) = st.hits.iter_mut().find(|h| h.clip.id == d.id) {
+        h.auch += 1;
+    }
+    st.seen.insert(clip.id.clone(), now_unix());
+    tracing::info!("Clip {}: gleiche Szene wie Treffer {} – übersprungen", clip.id, d.id);
+    entry.doppelt_von = Some(d);
+    st.recent.insert(0, entry.clone());
+    st.recent.truncate(KEEP_RECENT);
+    true
+}
+
+/// Fertig geprüften Clip als gesehen merken, Treffer aufnehmen (ggf. automatisch zu TikTok)
+fn eintragen(app: &App, settings: &Settings, entry: Entry) {
+    let mut st = app.state.lock().unwrap();
+    st.seen.insert(entry.clip.id.clone(), now_unix());
+    if entry.hit {
+        let mut hit = entry.clone();
+        // automatisch zu TikTok, solange das Tageslimit nicht erreicht ist
+        if settings.tiktok_auto && crate::tiktok::ready(app) {
+            let queued = st.hits.iter().filter(|h| h.tiktok.as_ref().is_some_and(|j| j.busy())).count() as u32;
+            if crate::tiktok::uploads_last_day(&st) + queued < settings.tiktok_max_day {
+                hit.tiktok = Some(TikTokJob { auto: true, ..TikTokJob::new("wartet", "automatisch eingereiht – Endkontrolle vor dem Posten") });
+                app.tiktok_wake.notify_one();
+            }
+        }
+        let m = crate::moment::Moment::mit_schnitt(&entry.clip, hit.stage2.as_ref().and_then(|v| v.schnitt.as_ref()));
+        st.momente.push(m);
+        st.hits.insert(0, hit);
+    }
+    st.recent.insert(0, entry);
+    st.recent.truncate(KEEP_RECENT);
 }
 
 fn age_min(clip: &Clip) -> Option<u64> {
@@ -789,6 +865,7 @@ pub struct SettingsBody {
     tiktok_privat: Option<bool>,
     untertitel: Option<bool>,
     zensieren: Option<bool>,
+    parallel: Option<u32>,
 }
 
 pub async fn put_settings(State(app): State<App>, Json(body): Json<SettingsBody>) -> Result<Json<Value>, (StatusCode, String)> {
@@ -836,6 +913,9 @@ pub async fn put_settings(State(app): State<App>, Json(body): Json<SettingsBody>
         }
         if let Some(z) = body.zensieren {
             s.zensieren = z;
+        }
+        if let Some(n) = body.parallel {
+            s.parallel = n.clamp(1, PARALLEL_MAX);
         }
     }
     save(&app);

@@ -46,7 +46,12 @@ pub struct App {
     pub tiktok_web_lock: Arc<tokio::sync::Mutex<()>>,
     /// WireGuard-Tunnel für den TikTok-Browser
     pub vpn: Arc<vpn::Vpn>,
+    /// Whisper ist CPU-lastig: höchstens so viele Läufe gleichzeitig, egal wie viele Prüfungen parallel laufen
+    pub rechnen: Arc<tokio::sync::Semaphore>,
 }
+
+/// gleichzeitige Whisper-Läufe (Server: 8 Kerne, Whisper nimmt 4 Threads)
+const RECHNEN_MAX: usize = 2;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -66,6 +71,7 @@ async fn main() -> anyhow::Result<()> {
         tiktok_wake: Default::default(),
         tiktok_web_lock: Default::default(),
         vpn: Default::default(),
+        rechnen: Arc::new(tokio::sync::Semaphore::new(RECHNEN_MAX)),
     };
 
     bild::clear_rendered(&app);

@@ -604,6 +604,9 @@ pub async fn download_clip(app: &App, url: &str, dest: &FsPath) -> anyhow::Resul
     Ok(())
 }
 
+/// Zeitlimit fürs Laden eines Stream-Ausschnitts zum Ansehen (480p, max. ~4 min)
+const VOD_ANSEHEN_S: u64 = 150;
+
 /// Ausschnitt aus einer Stream-Aufzeichnung (VOD) laden; `max_h` begrenzt die Auflösung (zum Ansehen reicht 480p)
 pub async fn download_vod(app: &App, video_id: &str, from: f64, to: f64, dest: &FsPath, max_h: Option<u32>) -> anyhow::Result<()> {
     if !crate::video::valid_video_id(video_id) || !(from >= 0.0 && to > from) {
@@ -616,7 +619,8 @@ pub async fn download_vod(app: &App, video_id: &str, from: f64, to: f64, dest: &
         .arg(dest)
         .arg("--")
         .arg(format!("https://www.twitch.tv/videos/{video_id}"));
-    run_cmd(cmd, "yt-dlp (Stream)", 600).await?;
+    // zum Ansehen (max_h) reicht ein kurzes Limit – sonst hängt die Prüfung 10 Minuten an einem kaputten Stream
+    run_cmd(cmd, "yt-dlp (Stream)", if max_h.is_some() { VOD_ANSEHEN_S } else { 600 }).await?;
     if !dest.exists() {
         anyhow::bail!("yt-dlp hat keine Datei geschrieben");
     }

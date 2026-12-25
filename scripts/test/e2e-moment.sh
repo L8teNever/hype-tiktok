@@ -10,7 +10,7 @@ mkdir -p "$T/data"
 # Fake-Claude: Haiku nimmt alle, Sonnet sagt Ja und merkt sich die Prompts
 cat > "$T/claude" <<EOF
 #!/usr/bin/env python3
-import json, re, sys
+import fcntl, json, re, sys, time
 a = sys.argv
 if a[1:3] == ["auth", "status"]:
     print(json.dumps({"loggedIn": True})); sys.exit(0)
@@ -20,6 +20,14 @@ if model != "sonnet":
     r = {"clips": [{"id": i, "interessant": True, "score": 8, "grund": "Vorfilter ok"} for i in ids]}
 else:
     open("$T/sonnet.txt", "a").write(prompt + "\n=====\n")
+    # gleichzeitige Sonnet-Aufrufe zählen (jetzt, Höchststand)
+    def zaehle(d):
+        with open("$T/parallel.txt", "a+") as f:
+            fcntl.flock(f, fcntl.LOCK_EX); f.seek(0)
+            jetzt, hoch = (list(map(int, f.read().split())) + [0, 0])[:2]
+            jetzt += d; hoch = max(hoch, jetzt)
+            f.seek(0); f.truncate(); f.write(f"{jetzt} {hoch}")
+    zaehle(1); time.sleep(2); zaehle(-1)
     r = {"interessant": True, "score": 9, "grund": "stark", "nacktheit": False, "mehr_sehen": False}
 print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": json.dumps(r)}))
 EOF
@@ -58,7 +66,7 @@ sleep 1
 sleep 2
 A=http://127.0.0.1:18082/api
 fail=0
-curl -s -XPUT $A/settings -H 'content-type: application/json' -d '{"thumbnail":false}' >/dev/null
+curl -s -XPUT $A/settings -H 'content-type: application/json' -d '{"thumbnail":false,"parallel":5}' >/dev/null
 warte() { # bis $1 Clips bewertet sind
   for i in $(seq 1 30); do
     n=$(curl -s $A/state | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["recent"]))'); [ "$n" -ge "$1" ] && return; sleep 1
@@ -82,6 +90,8 @@ echo "--- Sonnet-Prompts"
 n=$(grep -c "=====" "$T/sonnet.txt"); echo "Sonnet-Aufrufe: $n"; [ "$n" = 2 ] || fail=1
 grep -q "Diese Szene haben noch 2 weitere Zuschauer geclippt (30 s, 30 s)" "$T/sonnet.txt" || { echo "Hinweis fehlt"; fail=1; }
 grep -q "SzeneA\|Titel SzeneB" "$T/sonnet.txt" && { echo "fremde Titel im Hinweis"; fail=1; }
+# zwei verschiedene Szenen (SzeneC, Spaeter) laufen gleichzeitig, Clips derselben Szene nie
+echo "gleichzeitig (jetzt hoch): $(cat "$T/parallel.txt")"; [ "$(cut -d' ' -f2 "$T/parallel.txt")" = 2 ] || fail=1
 kill $BP $TP 2>/dev/null
 [ $fail = 0 ] && echo "OK" || { echo "FEHLER"; tail -20 "$T/server.log"; }
 exit $fail

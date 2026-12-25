@@ -3,6 +3,9 @@
 - Backend: Rust (axum 0.8, tokio). Module in `src/`: `login.rs` (PTY mit `claude auth login`), `claude.rs`
   (CLI-Umgebung, Status/Logout/Token, `ask` = ein `claude -p`-Aufruf), `twitch.rs` (Helix: Token, Clips, Spiele),
   `pipeline.rs` (Poll-Schleife Haiku → Sonnet, Zustand in `/data/state.json`, API), `auth.rs` (APP_PASSWORD),
+  Parallel: Haiku-Pakete gleichzeitig; Sonnet je Szenen-Gruppe ein Task (`JoinSet`), Clips einer Szene darin nacheinander
+  (sonst doppelte Treffer), gleichzeitig höchstens Einstellung `parallel` (1–20, Standard 10). Whisper (Prüfung und Untertitel)
+  zusätzlich über `App.rechnen` (2 gleichzeitig, CPU). Stream-Ausschnitt zum Ansehen: Zeitlimit 150 s (`VOD_ANSEHEN_S`).
   `tiktok.rs` (OAuth Login Kit, Token in `/data/tiktok.json`, Worker: yt-dlp → ffmpeg 9:16 → Upload),
   `tiktok_web.rs` (Browser-Modus: ruft `scripts/tiktok-web.mjs` – Node + Playwright unter xvfb – für Login per Cookie
   und Direkt-Post auf; hat Vorrang vor der API, wenn verbunden).

@@ -566,6 +566,7 @@ function fillSettings() {
   $("s-channels").value = s.channels.join("\n");
   $("s-interval").value = Math.round(s.interval_s / 60);
   $("s-backfill").value = s.backfill_h;
+  $("s-parallel").value = s.parallel || 10;
   $("s-criteria").value = s.criteria;
   $("s-thumb").checked = s.thumbnail;
   $("s-enabled").checked = s.enabled;
@@ -598,6 +599,7 @@ $("settings").onsubmit = async (e) => {
       channels: $("s-channels").value.split(/[\n,]+/).map((s) => s.trim()).filter(Boolean),
       interval_s: Math.max(1, Number($("s-interval").value) || 5) * 60,
       backfill_h: Math.max(0, Number($("s-backfill").value) || 0),
+      parallel: Math.min(20, Math.max(1, Number($("s-parallel").value) || 10)),
       criteria: $("s-criteria").value,
       thumbnail: $("s-thumb").checked,
       enabled: $("s-enabled").checked,
