@@ -54,6 +54,9 @@ pub struct Settings {
     /// Untertitel (whisper) ins Video brennen
     #[serde(default = "default_true")]
     pub untertitel: bool,
+    /// Schimpfwörter im Ton überpiepen und in den Untertiteln ausixen
+    #[serde(default = "default_true")]
+    pub zensieren: bool,
 }
 
 fn default_tiktok_max() -> u32 {
@@ -308,6 +311,7 @@ impl PipelineState {
                 tiktok_max_day: default_tiktok_max(),
                 tiktok_privat: false,
                 untertitel: true,
+                zensieren: true,
             },
             seen: HashMap::new(),
             since: HashMap::new(),
@@ -784,6 +788,7 @@ pub struct SettingsBody {
     tiktok_max_day: Option<u32>,
     tiktok_privat: Option<bool>,
     untertitel: Option<bool>,
+    zensieren: Option<bool>,
 }
 
 pub async fn put_settings(State(app): State<App>, Json(body): Json<SettingsBody>) -> Result<Json<Value>, (StatusCode, String)> {
@@ -828,6 +833,9 @@ pub async fn put_settings(State(app): State<App>, Json(body): Json<SettingsBody>
         }
         if let Some(u) = body.untertitel {
             s.untertitel = u;
+        }
+        if let Some(z) = body.zensieren {
+            s.zensieren = z;
         }
     }
     save(&app);

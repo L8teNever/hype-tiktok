@@ -448,15 +448,15 @@ async fn process(app: &App, clip: &crate::twitch::Clip, auto: bool) -> anyhow::R
     res
 }
 
-/// geladene Quelle: Ausschnitt (fast schwarzes Bild) und Untertitel-Datei – für einen oder mehrere Renderläufe
+/// geladene Quelle: Ausschnitt (fast schwarzes Bild), Untertitel-Datei und Piep-Stellen – für einen oder mehrere Renderläufe
 pub struct Quelle {
     pub aus: Option<crate::bild::Ausschnitt>,
-    pub ut: Option<std::path::PathBuf>,
+    pub ton: crate::untertitel::Ton,
 }
 
 impl Quelle {
     pub async fn aufraeumen(self) {
-        if let Some(p) = self.ut {
+        if let Some(p) = self.ton.ass {
             let _ = tokio::fs::remove_file(p).await;
         }
     }
@@ -478,7 +478,7 @@ pub async fn fetch_and_render(
 ) -> anyhow::Result<()> {
     let q = fetch_source(app, clip, src, out, report).await?;
     report("schneidet", "wird ins Hochformat gebracht");
-    let res = render(app, src, out, &clip.broadcaster_name, &bild_von(app, &clip.id), q.aus.clone(), q.ut.as_deref()).await;
+    let res = render(app, src, out, &clip.broadcaster_name, &bild_von(app, &clip.id), &q).await;
     q.aufraeumen().await;
     res
 }
@@ -510,14 +510,15 @@ pub async fn fetch_source(
     }
     report("schneidet", "wird ins Hochformat gebracht");
     let aus = crate::bild::content_box(app, src).await;
-    let mit_ut = app.state.lock().unwrap().settings.untertitel;
-    let ut = if mit_ut {
-        report("schneidet", "Untertitel werden erstellt");
-        crate::untertitel::erstellen(app, src, out).await
-    } else {
-        None
+    let (mit_ut, zensieren) = {
+        let s = &app.state.lock().unwrap().settings;
+        (s.untertitel, s.zensieren)
     };
-    Ok(Quelle { aus, ut })
+    if mit_ut || zensieren {
+        report("schneidet", if mit_ut { "Untertitel werden erstellt" } else { "Ton wird auf Schimpfwörter geprüft" });
+    }
+    let ton = crate::untertitel::erstellen(app, src, out, mit_ut, zensieren).await;
+    Ok(Quelle { aus, ton })
 }
 
 /// Auto-Modus: rendern, Opus schauen lassen; schlägt es ein anderes Hochformat vor, einmal neu rendern und nochmal schauen.
@@ -535,7 +536,7 @@ async fn endkontrolle(
     let mut bild = bild_von(app, &clip.id);
     for runde in 0..2 {
         report("schneidet", if runde == 0 { "wird ins Hochformat gebracht" } else { "wird nach Opus' Vorschlag neu gerendert" });
-        render(app, src, out, &clip.broadcaster_name, &bild, q.aus.clone(), q.ut.as_deref()).await?;
+        render(app, src, out, &clip.broadcaster_name, &bild, q).await?;
         report("prueft", "Opus schaut sich das fertige Video an");
         let u = crate::abnahme::pruefen(app, clip, src, out, &bild, runde == 0, aus_fest).await;
         if let Some(l) = &u.lehre {
@@ -629,14 +630,21 @@ async fn render(
     out: &FsPath,
     channel: &str,
     bild: &crate::bild::Bild,
-    aus: Option<crate::bild::Ausschnitt>,
-    ut: Option<&FsPath>,
+    q: &Quelle,
 ) -> anyhow::Result<()> {
     let files = crate::bild::write_text_files(bild, out).await?;
+    // eigene Untertitel im Stream → unsere weglassen (Piepen bleibt)
+    let ass = if bild.untertitel_im_bild { None } else { q.ton.ass.as_deref() };
+    let mut graph = crate::bild::filter(bild, q.aus.as_ref(), ass, channel, crate::bild::font(), &files);
+    // Schimpfwörter überpiepen (Spannen kommen nur vor, wenn Ton erkannt wurde, also eine Tonspur da ist)
+    let ton = crate::untertitel::ton_filter(&q.ton.piep);
+    if let Some(t) = &ton {
+        graph = format!("{graph};{t}");
+    }
     let mut cmd = tokio::process::Command::new(&app.cfg.ffmpeg_bin);
     cmd.args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
         .arg(src)
-        .args(["-filter_complex", &crate::bild::filter(bild, aus.as_ref(), ut, channel, crate::bild::font(), &files), "-map", "[v]", "-map", "0:a?"])
+        .args(["-filter_complex", &graph, "-map", "[v]", "-map", if ton.is_some() { "[a]" } else { "0:a?" }])
         .args(["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-r", "30", "-c:a", "aac", "-b:a", "160k", "-ar", "44100"])
         .args(["-movflags", "+faststart", "-t", "180"])
         .arg(out);

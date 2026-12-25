@@ -71,11 +71,14 @@ pub struct Bild {
     /// ein Satz, was gezeigt wird und warum (nur Anzeige)
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub plan: String,
+    /// Stream hat schon eigene, eingebrannte Untertitel → unsere weglassen (sonst doppelt)
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub untertitel_im_bild: bool,
 }
 
 impl Default for Bild {
     fn default() -> Self {
-        Bild { layout: Layout::Ganz, x: 0.5, y: 0.5, zoom: 1.0, cam: None, text: String::new(), plan: String::new() }
+        Bild { layout: Layout::Ganz, x: 0.5, y: 0.5, zoom: 1.0, cam: None, text: String::new(), plan: String::new(), untertitel_im_bild: false }
     }
 }
 
@@ -93,10 +96,12 @@ Nimm es, wenn es eine klar erkennbare, feste Facecam gibt, die auf allen Bildern
 eng um die Facecam (ohne Overlay-Rahmen, Chat oder Spielbild daneben). Nicht bei Vollbild-Kamera (Just Chatting) oder wenn \
 die Facecam nur zeitweise da ist. \
 \"text\" = kurzer Titel, der im Video direkt unter twitch.tv/<Kanal> steht (max 60 Zeichen, ohne Emojis und Hashtags; nur leer lassen, wenn wirklich unnötig). \
+\"untertitel_im_bild\" = true, wenn der Streamer schon eigene Untertitel/Live-Captions ins Bild eingeblendet hat \
+(gesprochener Text als Schrift, meist unten) – dann blenden wir keine zweiten ein; sonst false. \
 \"plan\" = 1 Satz, was man sieht und warum so.";
 
 pub const FORMAT: &str = "\"bild\": {\"layout\": \"ganz\"|\"zoom\"|\"geteilt\", \"x\": 0-100, \"y\": 0-100, \"zoom\": 1-3.5, \
-\"cam\": {\"x\": 0-100, \"y\": 0-100, \"b\": 0-100, \"h\": 0-100} (nur bei geteilt), \"text\": \"…\", \"plan\": \"…\"}";
+\"cam\": {\"x\": 0-100, \"y\": 0-100, \"b\": 0-100, \"h\": 0-100} (nur bei geteilt), \"text\": \"…\", \"untertitel_im_bild\": true|false, \"plan\": \"…\"}";
 
 fn num(v: &Value) -> Option<f64> {
     v.as_f64().filter(|n| n.is_finite())
@@ -141,6 +146,8 @@ pub fn parse(raw: &Value) -> Option<Bild> {
         out.zoom = 1.0;
     }
     out.text = clean_text(b["text"].as_str().unwrap_or(""));
+    // nur echtes true zählt
+    out.untertitel_im_bild = b["untertitel_im_bild"].as_bool() == Some(true);
     out.plan = b["plan"].as_str().unwrap_or("").chars().filter(|c| !c.is_control()).take(300).collect::<String>().trim().to_string();
     Some(out)
 }
@@ -615,6 +622,10 @@ mod tests {
         assert_eq!(parse(&json!({"bild": {"layout": "geteilt"}})).unwrap().layout, Layout::Ganz);
         let b = parse(&json!({"bild": {"layout": "geteilt", "x": 40, "cam": {"x": 90, "y": 95, "b": 25, "h": 20}}})).unwrap();
         assert_eq!(b.cam, Some(Rect { x: 0.75, y: 0.8, w: 0.25, h: 0.2 }));
+        // eigene Untertitel im Stream: nur echtes true
+        assert!(parse(&json!({"bild": {"untertitel_im_bild": true}})).unwrap().untertitel_im_bild);
+        assert!(!parse(&json!({"bild": {"untertitel_im_bild": "true"}})).unwrap().untertitel_im_bild);
+        assert!(!parse(&json!({"bild": {}})).unwrap().untertitel_im_bild);
     }
 
     #[test]

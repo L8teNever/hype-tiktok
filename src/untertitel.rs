@@ -51,7 +51,13 @@ fn saeubern(s: &str) -> String {
 }
 
 /// SRT aus `whisper -ml 1 -sow` → Wörter (Füller wie [Musik], (lacht), ♪ und Erfundenes raus)
+#[cfg(test)]
 pub fn woerter(srt: &str) -> Vec<Wort> {
+    ohne_erfundenes(alle_woerter(srt))
+}
+
+/// alle erkannten Wörter (auch aus „erfundenen“ Sätzen – fürs Piepen ist ein Wort zu viel egal)
+fn alle_woerter(srt: &str) -> Vec<Wort> {
     let mut alle = Vec::new();
     for block in srt.replace('\r', "").split("\n\n") {
         let mut lines = block.lines().map(str::trim).filter(|l| !l.is_empty());
@@ -73,6 +79,10 @@ pub fn woerter(srt: &str) -> Vec<Wort> {
         }
         alle.push(Wort { von, bis, text });
     }
+    alle
+}
+
+fn ohne_erfundenes(alle: Vec<Wort>) -> Vec<Wort> {
     // Sätze (bis . ! ?) mit erfundenen Floskeln ganz entfernen
     let mut out = Vec::new();
     let mut satz: Vec<Wort> = Vec::new();
@@ -155,17 +165,94 @@ pub fn pfad_ok(p: &Path) -> bool {
 }
 
 /// Ton der Quelle abschreiben und `<out>.ass` schreiben; None = ohne Untertitel
-pub async fn erstellen(app: &App, src: &Path, out: &Path) -> Option<PathBuf> {
-    match versuch(app, src, out).await {
-        Ok(p) => p,
+/// Ergebnis der Spracherkennung fürs Rendern
+#[derive(Debug, Default)]
+pub struct Ton {
+    /// ASS-Datei mit Untertiteln (nur wenn Untertitel an und etwas erkannt)
+    pub ass: Option<PathBuf>,
+    /// Zeitspannen (Sekunden in der Quelle), die überpiept werden
+    pub piep: Vec<(f64, f64)>,
+}
+
+/// Wörter, die zensiert werden: Teilwort-Treffer (eindeutig, auch in Zusammensetzungen) …
+const SCHIMPF_TEIL: &[&str] = &[
+    "fuck", "fick", "motherf", "dildo", "porn", "pussy", "cunt", "fotze", "hurensohn", "wichs", "wixx", "wix",
+    "nigg", "negger", "faggot", "schwuchtel", "spast", "retard", "bitch", "slut", "vagina", "penis", "titten",
+];
+/// … und nur als ganzes Wort (sonst zu viele harmlose Wörter, z. B. „Schwanzflosse“, „Cocktail“)
+const SCHIMPF_GANZ: &[&str] = &[
+    "shit", "bullshit", "cock", "cocks", "dick", "dicks", "hure", "huren", "nutte", "schlampe", "schwanz", "kys", "whore",
+    "sex", "arsch", "arschloch", "asshole", "behindert", "missgeburt",
+];
+
+/// Ist das (Teil-)Wort zu zensieren? Groß/klein und Satzzeichen egal.
+pub fn schlimm(wort: &str) -> bool {
+    let w: String = wort.chars().filter(|c| c.is_alphabetic()).flat_map(char::to_lowercase).collect();
+    !w.is_empty() && (SCHIMPF_TEIL.iter().any(|s| w.contains(s)) || SCHIMPF_GANZ.contains(&w.as_str()))
+}
+
+/// Wort für die Untertitel unkenntlich machen: erster Buchstabe bleibt, Rest Sternchen (Satzzeichen bleiben)
+fn ausixen(wort: &str) -> String {
+    let mut erster = true;
+    wort.chars()
+        .map(|c| {
+            if !c.is_alphanumeric() {
+                c
+            } else if erster {
+                erster = false;
+                c
+            } else {
+                '*'
+            }
+        })
+        .collect()
+}
+
+/// Zeitspannen zum Piepen (leicht gepolstert, Nahes zusammengefasst, begrenzt)
+pub fn piep_zeiten(woerter: &[Wort]) -> Vec<(f64, f64)> {
+    let mut out: Vec<(f64, f64)> = Vec::new();
+    for w in woerter.iter().filter(|w| w.text.split_whitespace().any(schlimm)) {
+        let (von, bis) = ((w.von - PIEP_RAND).max(0.0), w.bis + PIEP_RAND);
+        match out.last_mut() {
+            Some(l) if von <= l.1 + 0.1 => l.1 = l.1.max(bis),
+            _ => out.push((von, bis)),
+        }
+    }
+    out.truncate(PIEP_MAX);
+    out
+}
+
+const PIEP_RAND: f64 = 0.08;
+const PIEP_MAX: usize = 60;
+
+/// Ton-Filter: in den Spannen Originalton stumm, dafür 1-kHz-Piep. Nur aus Zahlen gebaut. Eingang [0:a], Ausgang [a].
+pub fn ton_filter(piep: &[(f64, f64)]) -> Option<String> {
+    if piep.is_empty() {
+        return None;
+    }
+    let an = piep.iter().map(|(a, b)| format!("between(t,{a:.2},{b:.2})")).collect::<Vec<_>>().join("+");
+    Some(format!(
+        "[0:a]aresample=44100,volume='if({an},0,1)':eval=frame[aut];\
+sine=frequency=1000:sample_rate=44100,volume='if({an},0.3,0)':eval=frame[apiep];\
+[aut][apiep]amix=inputs=2:duration=first:normalize=0[a]"
+    ))
+}
+
+/// Whisper einmal laufen lassen → Untertitel (falls `mit_ut`) und Piep-Zeiten (falls `zensieren`). Fehler → leer, nie Abbruch.
+pub async fn erstellen(app: &App, src: &Path, out: &Path, mit_ut: bool, zensieren: bool) -> Ton {
+    if !mit_ut && !zensieren {
+        return Ton::default();
+    }
+    match versuch(app, src, out, mit_ut, zensieren).await {
+        Ok(t) => t,
         Err(e) => {
-            tracing::warn!("Untertitel nicht möglich: {e}");
-            None
+            tracing::warn!("Untertitel/Zensur nicht möglich: {e}");
+            Ton::default()
         }
     }
 }
 
-async fn versuch(app: &App, src: &Path, out: &Path) -> anyhow::Result<Option<PathBuf>> {
+async fn versuch(app: &App, src: &Path, out: &Path, mit_ut: bool, zensieren: bool) -> anyhow::Result<Ton> {
     if !Path::new(&app.cfg.whisper_model).exists() {
         anyhow::bail!("Whisper-Modell fehlt");
     }
@@ -194,14 +281,32 @@ async fn versuch(app: &App, src: &Path, out: &Path) -> anyhow::Result<Option<Pat
     let srt_pfad = base.with_extension("ut.srt");
     let srt = tokio::fs::read_to_string(&srt_pfad).await;
     let _ = tokio::fs::remove_file(&srt_pfad).await;
-    let einbl = einblendungen(&woerter(&srt?));
+    let alle = alle_woerter(&srt?);
+    let mut ton = Ton::default();
+    if zensieren {
+        ton.piep = piep_zeiten(&alle);
+        if !ton.piep.is_empty() {
+            tracing::info!("Zensur: {} Stellen werden überpiept", ton.piep.len());
+        }
+    }
+    if !mit_ut {
+        return Ok(ton);
+    }
+    let mut ws = ohne_erfundenes(alle);
+    if zensieren {
+        for w in ws.iter_mut() {
+            w.text = w.text.split(' ').map(|t| if schlimm(t) { ausixen(t) } else { t.to_string() }).collect::<Vec<_>>().join(" ");
+        }
+    }
+    let einbl = einblendungen(&ws);
     if einbl.is_empty() {
         tracing::info!("Untertitel: nichts Gesprochenes erkannt");
-        return Ok(None);
+        return Ok(ton);
     }
     tokio::fs::write(&ass_pfad, ass(&einbl)).await?;
     tracing::info!("Untertitel: {} Einblendungen", einbl.len());
-    Ok(Some(ass_pfad))
+    ton.ass = Some(ass_pfad);
+    Ok(ton)
 }
 
 #[cfg(test)]
@@ -250,6 +355,24 @@ mod tests {
         let a = ass(&e);
         assert!(a.contains("Dialogue: 0,0:00:00.00,0:00:01.20,U,,0,0,0,,Wir sind 19.000\n"));
         assert!(!a.contains('{'));
+    }
+
+    #[test]
+    fn zensur() {
+        for w in ["Fuck", "FUCKING!", "motherfucker,", "Dildo", "Hurensohn", "shit.", "ficken"] {
+            assert!(schlimm(w), "{w}");
+        }
+        for w in ["Schwanzflosse", "Cocktail", "Dickens", "Hallo", "Sexta", "", "Staffel"] {
+            assert!(!schlimm(w), "{w}");
+        }
+        assert_eq!(ausixen("Fuck!"), "F***!");
+        let ws = woerter(&srt(&[(1.0, 1.3, "what"), (1.3, 1.6, "the"), (1.6, 2.0, "fuck."), (2.05, 2.4, "Fuck"), (5.0, 5.2, "ok")]));
+        let p = piep_zeiten(&ws);
+        assert_eq!(p.len(), 1);
+        assert!((p[0].0 - 1.52).abs() < 1e-9 && (p[0].1 - 2.48).abs() < 1e-9, "{p:?}");
+        let f = ton_filter(&p).unwrap();
+        assert!(f.contains("between(t,1.52,2.48)") && f.ends_with("[a]"), "{f}");
+        assert!(ton_filter(&[]).is_none());
     }
 
     #[test]

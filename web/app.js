@@ -223,7 +223,8 @@ function cutLine(c) {
 const LAYOUT = { ganz: "Ganzes Bild", zoom: "Zoom", geteilt: "Facecam oben, Spiel unten" };
 function bildName(b) {
   if (!b) return "Ganzes Bild (Standard)";
-  return (LAYOUT[b.layout] || b.layout) + (b.layout === "zoom" ? ` ${Number(b.zoom).toFixed(1)}×` : "");
+  return (LAYOUT[b.layout] || b.layout) + (b.layout === "zoom" ? ` ${Number(b.zoom).toFixed(1)}×` : "")
+    + (b.untertitel_im_bild ? " · Untertitel vom Stream" : "");
 }
 function bildLine(b) {
   if (!b) return "";
@@ -420,6 +421,7 @@ function renderTikTok() {
   $("s-tt-auto").checked = !!s.tiktok_auto;
   $("s-tt-privat").checked = s.tiktok_privat === true;
   $("s-tt-ut").checked = s.untertitel !== false;
+  $("s-tt-zensur").checked = s.zensieren !== false;
   renderLehren();
 }
 
@@ -572,7 +574,7 @@ function fillSettings() {
 }
 $("settings").oninput = () => { state.settingsDirty = true; };
 // TikTok-Einstellungen speichern sofort
-["s-tt-auto", "s-tt-max", "s-tt-privat", "s-tt-ut"].forEach((id) => {
+["s-tt-auto", "s-tt-max", "s-tt-privat", "s-tt-ut", "s-tt-zensur"].forEach((id) => {
   $(id).onchange = async () => {
     try {
       state.data = await api("/settings", { method: "PUT", body: {
@@ -580,6 +582,7 @@ $("settings").oninput = () => { state.settingsDirty = true; };
         tiktok_max_day: Math.min(10, Math.max(1, Number($("s-tt-max").value) || 3)),
         tiktok_privat: $("s-tt-privat").checked,
         untertitel: $("s-tt-ut").checked,
+        zensieren: $("s-tt-zensur").checked,
       } });
       $("tt-msg").textContent = "Gespeichert ✓";
       setTimeout(() => ($("tt-msg").textContent = ""), 2500);

@@ -122,7 +122,8 @@ Dateien im Arbeitsordner, sieh sie dir mit Read an:\n- tafel.jpg: 9 Bilder gleic
 - mitte.jpg: ein Bild des fertigen Videos in voller Größe{quelle_txt}\n\n\
 Prüfe:\n1. Gut genug? Lohnt sich das als TikTok (Moment verständlich, unterhaltsam, nicht langweilig)?\n\
 2. Sieht es sauber aus? Nichts Wichtiges abgeschnitten (Köpfe, Gesicht, Spielgeschehen), kein Titel/Untertitel über \
-eingeblendeter Schrift oder Gesichtern, keine großen schwarzen oder leeren Flächen, Facecam bei \"geteilt\" richtig getroffen, \
+eingeblendeter Schrift oder Gesichtern, keine doppelten Untertitel (hat der Streamer eigene im Bild, \
+schlage dasselbe bild mit \"untertitel_im_bild\": true vor), keine großen schwarzen oder leeren Flächen, Facecam bei \"geteilt\" richtig getroffen, \
 Text lesbar und passend.\n\n{neu}{lehren}\n\n\
 Antwortformat:\n{{\"posten\": true|false, \"grund\": \"1–2 Sätze, deutsch\", \"bild\": {{…}} (optional, siehe oben), \
 \"lehre\": \"eine allgemeine, kurze Gestaltungsregel für künftige Videos, nur wenn du hier etwas Neues gelernt hast, sonst weglassen\"}}",

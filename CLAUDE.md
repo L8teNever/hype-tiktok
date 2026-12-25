@@ -45,6 +45,11 @@
   (DejaVu Sans, Unterkante y 1190) → `subtitles=filename=` in `bild::filter` (nur Upload/Video-Vorschau, nicht Standbild).
   Transkript ist fremder Text: gesäubert (nur Buchstaben/Zahlen/Satzzeichen), Whisper-Halluzinationen (`ERFUNDEN`) fliegen raus,
   in die Filterkette kommt nur der Pfad (`pfad_ok`). Fehler/kein Whisper → Video ohne Untertitel, nie Abbruch.
+  Hat der Stream eigene eingebrannte Untertitel, setzt Sonnet `bild.untertitel_im_bild` (nur echtes true, auch per Opus-Vorschlag)
+  → `render` lässt unsere weg (Piepen bleibt). Test: `UT=0|1 scripts/test/e2e-untertitel.sh` (Fake-Whisper mit „fuck“).
+  Zensur (Einstellung `zensieren`, Standard an, gleicher Whisper-Lauf → `Ton{ass, piep}`): `schlimm` (Listen `SCHIMPF_TEIL`
+  = Teilwort, `SCHIMPF_GANZ` = ganzes Wort) → `piep_zeiten` → `ton_filter` (Ton dort stumm + 1-kHz-Sinus, nur Zahlen, `[a]`),
+  in den Untertiteln „F***“. Ohne Whisper keine Zensur.
 - Gleiche Szene, mehrere Clips (`moment.rs`): gleicher Kanal + Zeitspannen überdecken sich ≥ 50 % der kürzeren (VOD-Sekunden
   bei gleicher Aufzeichnung, sonst Erstellzeit ≈ Clip-Ende; andere Aufzeichnung = nie gleich). `beste_zuerst` ordnet je Szene
   nach Views/Länge; jeder Treffer kommt in `momente` (2 Tage, mit Sonnets Schnitt als Spanne, alte Zustände per
