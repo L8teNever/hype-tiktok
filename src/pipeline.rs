@@ -38,6 +38,16 @@ pub struct Settings {
     pub enabled: bool,
     /// Beim Hinzufügen eines Kanals so viele Stunden rückwirkend bewerten (0 = nur neue Clips)
     pub backfill_h: u64,
+    /// neue Treffer automatisch als TikTok-Entwurf hochladen
+    #[serde(default)]
+    pub tiktok_auto: bool,
+    /// höchstens so viele automatische Uploads pro 24 h (TikTok erlaubt max. 5 offene Entwürfe)
+    #[serde(default = "default_tiktok_max")]
+    pub tiktok_max_day: u32,
+}
+
+fn default_tiktok_max() -> u32 {
+    3
 }
 
 #[derive(Clone, Serialize, Deserialize, Default)]
@@ -58,6 +68,32 @@ pub struct Entry {
     pub stage2: Option<Verdict>,
     pub checked_at: u64,
     pub hit: bool,
+    /// TikTok-Upload dieses Treffers (falls angestoßen)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tiktok: Option<TikTokJob>,
+}
+
+/// Stand eines TikTok-Uploads: wartet → laedt → schneidet → hochladen → im_postfach/hochgeladen | fehler
+#[derive(Clone, Serialize, Deserialize, Default)]
+pub struct TikTokJob {
+    pub status: String,
+    #[serde(default)]
+    pub detail: String,
+    #[serde(default)]
+    pub at: u64,
+    #[serde(default)]
+    pub uploaded_at: Option<u64>,
+}
+
+impl TikTokJob {
+    pub fn new(status: &str, detail: &str) -> Self {
+        TikTokJob { status: status.into(), detail: detail.into(), at: now_unix(), uploaded_at: None }
+    }
+
+    /// noch nicht fertig (wartet oder läuft)
+    pub fn busy(&self) -> bool {
+        matches!(self.status.as_str(), "wartet" | "laedt" | "schneidet" | "hochladen")
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -103,6 +139,8 @@ impl PipelineState {
                 thumbnail: true,
                 enabled: true,
                 backfill_h: 0,
+                tiktok_auto: false,
+                tiktok_max_day: default_tiktok_max(),
             },
             seen: HashMap::new(),
             since: HashMap::new(),
@@ -112,6 +150,10 @@ impl PipelineState {
             last_error: None,
         }
     }
+}
+
+pub fn save_state(app: &App) {
+    save(app)
 }
 
 /// Zustand speichern (erst in eine Temp-Datei, dann umbenennen – nie halb geschrieben)
@@ -220,7 +262,7 @@ async fn poll(app: &App, settings: &Settings) -> anyhow::Result<()> {
         };
         for clip in batch {
             let v1 = verdicts.get(&clip.id).cloned();
-            let mut entry = Entry { clip: clip.clone(), stage1: v1.clone(), stage2: None, checked_at: now_unix(), hit: false };
+            let mut entry = Entry { clip: clip.clone(), stage1: v1.clone(), stage2: None, checked_at: now_unix(), hit: false, tiktok: None };
             if v1.as_ref().is_some_and(|v| v.interessant) {
                 phase(app, &format!("{} schaut sich „{}“ an", cfg.stage2_model, clip.title));
                 match stage2(app, settings, clip).await {
@@ -237,7 +279,16 @@ async fn poll(app: &App, settings: &Settings) -> anyhow::Result<()> {
             let mut st = app.state.lock().unwrap();
             st.seen.insert(clip.id.clone(), now_unix());
             if entry.hit {
-                st.hits.insert(0, entry.clone());
+                let mut hit = entry.clone();
+                // automatisch zu TikTok, solange das Tageslimit nicht erreicht ist
+                if settings.tiktok_auto && crate::tiktok::connected(app) {
+                    let queued = st.hits.iter().filter(|h| h.tiktok.as_ref().is_some_and(|j| j.busy())).count() as u32;
+                    if crate::tiktok::uploads_last_day(&st) + queued < settings.tiktok_max_day {
+                        hit.tiktok = Some(TikTokJob::new("wartet", "automatisch eingereiht"));
+                        app.tiktok_wake.notify_one();
+                    }
+                }
+                st.hits.insert(0, hit);
             }
             st.recent.insert(0, entry);
             st.recent.truncate(KEEP_RECENT);
@@ -357,6 +408,8 @@ pub async fn get_state(State(app): State<App>) -> Json<Value> {
         "seen": st.seen.len(),
         "runtime": rt,
         "twitch_configured": Twitch::configured(&app.cfg),
+        "tiktok": {"configured": crate::tiktok::configured(&app.cfg), "connected": crate::tiktok::connected(&app),
+                   "uploads_24h": crate::tiktok::uploads_last_day(&st)},
         "models": [app.cfg.stage1_model, app.cfg.stage2_model],
     }))
 }
@@ -369,6 +422,8 @@ pub struct SettingsBody {
     thumbnail: Option<bool>,
     enabled: Option<bool>,
     backfill_h: Option<u64>,
+    tiktok_auto: Option<bool>,
+    tiktok_max_day: Option<u32>,
 }
 
 pub async fn put_settings(State(app): State<App>, Json(body): Json<SettingsBody>) -> Result<Json<Value>, (StatusCode, String)> {
@@ -400,6 +455,12 @@ pub async fn put_settings(State(app): State<App>, Json(body): Json<SettingsBody>
         }
         if let Some(b) = body.backfill_h {
             s.backfill_h = b.min(24 * 7);
+        }
+        if let Some(a) = body.tiktok_auto {
+            s.tiktok_auto = a;
+        }
+        if let Some(m) = body.tiktok_max_day {
+            s.tiktok_max_day = m.clamp(1, crate::tiktok::MAX_PER_DAY);
         }
     }
     save(&app);

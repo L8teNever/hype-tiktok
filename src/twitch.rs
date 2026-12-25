@@ -41,7 +41,7 @@ pub struct Clip {
 }
 
 pub struct Twitch {
-    http: reqwest::Client,
+    pub http: reqwest::Client,
     token: Mutex<Option<(String, Instant)>>,
     ids: Mutex<HashMap<String, String>>,
     games: Mutex<HashMap<String, String>>,

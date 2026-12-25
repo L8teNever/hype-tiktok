@@ -133,6 +133,7 @@ async function refresh() {
   renderHits();
   renderRecent();
   renderWarn();
+  renderTikTok();
   if (!state.settingsDirty) fillSettings();
 }
 
@@ -166,7 +167,8 @@ function renderHits() {
   const hits = state.data.hits || [];
   $("hit-count").textContent = hits.length ? `(${hits.length})` : "";
   $("hits-empty").classList.toggle("hidden", hits.length > 0);
-  const key = hits.map((h) => h.clip.id).join(",");
+  const tt = state.data.tiktok || {};
+  const key = hits.map((h) => h.clip.id + ":" + (h.tiktok ? h.tiktok.status + h.tiktok.detail : "")).join(",") + (tt.connected ? "+" : "-");
   if ($("hits").dataset.key === key) return; // nichts Neues → nicht neu zeichnen (Bilder flackern sonst)
   $("hits").dataset.key = key;
   $("hits").innerHTML = hits.map((h) => {
@@ -183,33 +185,100 @@ function renderHits() {
         <div class="meta">${esc(c.broadcaster_name)}${c.game ? " · " + esc(c.game) : ""} · ${ago(c.created_at)}${c.creator_name ? " · geclippt von " + esc(c.creator_name) : ""}</div>
         <div class="why">${esc(v2.grund)}</div>
         ${v2.tiktok_idee ? `<div class="idea">💡 ${esc(v2.tiktok_idee)}</div>` : ""}
+        ${ttLine(h)}
         <div class="foot">
           <span class="pre" title="Vorfilter">Vorfilter: ${esc(v1.grund)}</span>
-          <button class="ghost small" data-del="${esc(c.id)}">Entfernen</button>
+          <span class="btns">
+            ${ttButton(h)}
+            <button class="ghost small" data-del="${esc(c.id)}">Entfernen</button>
+          </span>
         </div>
       </div>
     </article>`;
   }).join("");
 }
 
+const TT_LABEL = { wartet: "⏳ wartet", laedt: "⬇️ lädt Clip", schneidet: "✂️ schneidet", hochladen: "⬆️ lädt hoch",
+  im_postfach: "✅ im TikTok-Postfach", hochgeladen: "✅ hochgeladen", fehler: "⚠️ Fehler" };
+
+function ttLine(h) {
+  const j = h.tiktok;
+  if (!j) return "";
+  return `<div class="tt ${esc(j.status)}"><b>TikTok: ${esc(TT_LABEL[j.status] || j.status)}</b> ${esc(j.detail)}</div>`;
+}
+
+function ttButton(h) {
+  const tt = state.data.tiktok || {};
+  if (!tt.connected) return "";
+  const j = h.tiktok;
+  if (j && ["wartet", "laedt", "schneidet", "hochladen"].includes(j.status)) return "";
+  const label = j ? (j.status === "fehler" ? "Nochmal zu TikTok" : "Erneut zu TikTok") : "Zu TikTok";
+  return `<button class="small" data-tt="${esc(h.clip.id)}">${label}</button>`;
+}
+
 $("hits").onclick = async (e) => {
-  const id = e.target.dataset && e.target.dataset.del;
-  if (!id) return;
-  await api(`/hits/${encodeURIComponent(id)}`, { method: "DELETE" }).catch(() => {});
+  const d = e.target.dataset || {};
+  if (d.tt) {
+    e.target.disabled = true;
+    try { await api(`/hits/${encodeURIComponent(d.tt)}/tiktok`, { method: "POST" }); }
+    catch (err) { alert(err.message); }
+    return refresh();
+  }
+  if (!d.del) return;
+  await api(`/hits/${encodeURIComponent(d.del)}`, { method: "DELETE" }).catch(() => {});
   refresh();
 };
 
-function verdictCell(v, skipped) {
-  if (!v) return `<span class="v skip" title="${skipped ? "nicht nötig" : ""}">·</span>`;
-  return `<span class="v ${v.interessant ? "yes" : "no"}" title="${esc(v.grund)}">${v.interessant ? "✓" : "✗"}</span>`;
+// ---------- TikTok ----------
+function renderTikTok() {
+  const tt = state.data.tiktok || {};
+  let info;
+  if (!tt.configured) info = "Noch nicht eingerichtet: TIKTOK_CLIENT_KEY und TIKTOK_CLIENT_SECRET in der docker-compose setzen (App auf developers.tiktok.com mit Login Kit + Content Posting API, Redirect-URI: " + location.origin + "/api/tiktok/callback).";
+  else if (tt.connected) info = `Verbunden ✓ · ${tt.uploads_24h || 0} von 5 Entwürfen in den letzten 24 h genutzt`;
+  else info = "Nicht verbunden.";
+  $("tt-info").textContent = info;
+  $("tt-connect").classList.toggle("hidden", !tt.configured);
+  $("tt-connect").textContent = tt.connected ? "Neu verbinden" : "Mit TikTok verbinden";
+  $("tt-logout").classList.toggle("hidden", !tt.connected);
+  const s = state.data.settings;
+  if (document.activeElement !== $("s-tt-max")) $("s-tt-max").value = s.tiktok_max_day || 3;
+  $("s-tt-auto").checked = !!s.tiktok_auto;
+}
+
+$("tt-logout").onclick = async () => {
+  if (!confirm("TikTok-Verbindung trennen?")) return;
+  await api("/tiktok/logout", { method: "POST" }).catch(() => {});
+  refresh();
+};
+
+// Rückmeldung nach dem Verbinden (…/?tiktok=ok oder Fehlertext)
+(function tiktokReturn() {
+  const msg = new URLSearchParams(location.search).get("tiktok");
+  if (msg === null) return;
+  history.replaceState(null, "", "/");
+  if (msg === "ok") alert("TikTok ist verbunden ✓");
+  else alert("TikTok: " + msg);
+})();
+
+// Modellname für die Spaltenbeschriftung ("haiku" → "Haiku").
+function modelLabel(i, fallback) {
+  const m = String((state.data.models || [])[i] || fallback);
+  return m.charAt(0).toUpperCase() + m.slice(1);
+}
+
+function verdictCell(v, label, skipped) {
+  const cap = `<small>${esc(label)}</small>`;
+  if (!v) return `<span class="v skip" title="${skipped ? "nicht geprüft – Vorfilter sagte Nein" : ""}">·${cap}</span>`;
+  return `<span class="v ${v.interessant ? "yes" : "no"}" title="${esc(v.grund)}">${v.interessant ? "✓" : "✗"}${cap}</span>`;
 }
 
 function renderRecent() {
   const list = state.data.recent || [];
+  const m1 = modelLabel(0, "haiku"), m2 = modelLabel(1, "sonnet");
   $("recent").innerHTML = list.length ? list.map((e) => {
     const c = e.clip, last = e.stage2 || e.stage1 || {};
     return `<div class="item">
-      ${verdictCell(e.stage1)}${verdictCell(e.stage2, true)}
+      ${verdictCell(e.stage1, m1)}${verdictCell(e.stage2, m2, true)}
       <div><a href="${esc(safeUrl(c.url))}" target="_blank" rel="noopener">${esc(c.title)}</a>
         <div class="reason">${esc(c.broadcaster_name)} · ${fmtViews(c.view_count)} Views · ${esc(last.grund)}</div></div>
       <span class="when">${ago(e.checked_at)}</span>
@@ -230,6 +299,20 @@ function fillSettings() {
   $("s-models").textContent = `Vorfilter: ${m1} · Prüfung: ${m2} · bisher ${state.data.seen} Clips gesehen (8 Tage)`;
 }
 $("settings").oninput = () => { state.settingsDirty = true; };
+// TikTok-Einstellungen speichern sofort
+["s-tt-auto", "s-tt-max"].forEach((id) => {
+  $(id).onchange = async () => {
+    try {
+      state.data = await api("/settings", { method: "PUT", body: {
+        tiktok_auto: $("s-tt-auto").checked,
+        tiktok_max_day: Math.min(5, Math.max(1, Number($("s-tt-max").value) || 3)),
+      } });
+      $("tt-msg").textContent = "Gespeichert ✓";
+      setTimeout(() => ($("tt-msg").textContent = ""), 2500);
+      renderTikTok();
+    } catch (err) { $("tt-msg").textContent = err.message; }
+  };
+});
 
 $("settings").onsubmit = async (e) => {
   e.preventDefault();

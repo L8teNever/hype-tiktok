@@ -10,11 +10,14 @@ COPY web ./web
 RUN touch src/main.rs && cargo build --release --locked
 
 # 2) Laufzeit: Node + Claude Code CLI (Bewertungen laufen über das Claude-Abo, kein API-Key)
+#    + ffmpeg/yt-dlp für die TikTok-Videos (yt-dlp wird beim Start nach /data/bin kopiert und aktualisiert sich dort selbst)
 FROM node:22-bookworm-slim
 ARG CLAUDE_CODE_VERSION=latest
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates tini curl \
+ && apt-get install -y --no-install-recommends ca-certificates tini curl ffmpeg python3 fonts-dejavu-core \
  && npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} \
+ && curl -fsSL -o /usr/local/bin/yt-dlp https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp \
+ && chmod 755 /usr/local/bin/yt-dlp \
  && npm cache clean --force \
  && rm -rf /var/lib/apt/lists/*
 

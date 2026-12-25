@@ -20,6 +20,16 @@ pub struct Config {
     pub stage2_model: String,
     /// Höchstdauer eines CLI-Aufrufs
     pub run_timeout_s: u64,
+    /// TikTok-App (developers.tiktok.com, Login Kit + Content Posting API) – ohne die kein Upload
+    pub tiktok_client_key: Option<String>,
+    pub tiktok_client_secret: Option<String>,
+    /// fest eingetragene Redirect-URI (sonst aus Host/X-Forwarded-Proto der Anfrage)
+    pub tiktok_redirect_uri: Option<String>,
+    /// umbiegbar zum Testen gegen einen lokalen Stub
+    pub tiktok_api: String,
+    pub tiktok_auth: String,
+    pub ytdlp_bin: String,
+    pub ffmpeg_bin: String,
 }
 
 impl Config {
@@ -41,6 +51,13 @@ impl Config {
             stage1_model: var("STAGE1_MODEL").unwrap_or_else(|| "haiku".into()),
             stage2_model: var("STAGE2_MODEL").unwrap_or_else(|| "sonnet".into()),
             run_timeout_s: var("RUN_TIMEOUT_S").and_then(|p| p.parse().ok()).unwrap_or(300),
+            tiktok_client_key: var("TIKTOK_CLIENT_KEY"),
+            tiktok_client_secret: var("TIKTOK_CLIENT_SECRET"),
+            tiktok_redirect_uri: var("TIKTOK_REDIRECT_URI"),
+            tiktok_api: var("TIKTOK_API_URL").unwrap_or_else(|| "https://open.tiktokapis.com/v2".into()),
+            tiktok_auth: var("TIKTOK_AUTH_URL").unwrap_or_else(|| "https://www.tiktok.com/v2/auth/authorize/".into()),
+            ytdlp_bin: var("YTDLP_BIN").unwrap_or_else(|| "yt-dlp".into()),
+            ffmpeg_bin: var("FFMPEG_BIN").unwrap_or_else(|| "ffmpeg".into()),
         };
         for d in [cfg.claude_dir(), cfg.work_dir()] {
             std::fs::create_dir_all(d)?;
@@ -65,5 +82,10 @@ impl Config {
     /// Token aus `claude setup-token` (Alternative zum Browser-Login)
     pub fn token_file(&self) -> PathBuf {
         self.data_dir.join("oauth_token")
+    }
+
+    /// TikTok-Tokens (nur für den Besitzer lesbar)
+    pub fn tiktok_file(&self) -> PathBuf {
+        self.data_dir.join("tiktok.json")
     }
 }

@@ -9,6 +9,7 @@ mod claude;
 mod config;
 mod login;
 mod pipeline;
+mod tiktok;
 mod twitch;
 mod web;
 
@@ -30,6 +31,10 @@ pub struct App {
     pub runtime: Arc<Mutex<pipeline::Runtime>>,
     /// weckt die Poll-Schleife („Jetzt prüfen“, neue Einstellungen)
     pub wake: Arc<Notify>,
+    /// laufender TikTok-Verbindungsversuch (OAuth-state)
+    pub tiktok_auth: Arc<Mutex<Option<tiktok::PendingAuth>>>,
+    /// weckt den TikTok-Arbeiter (neuer Auftrag)
+    pub tiktok_wake: Arc<Notify>,
 }
 
 #[tokio::main]
@@ -46,9 +51,12 @@ async fn main() -> anyhow::Result<()> {
         twitch: Arc::new(twitch::Twitch::new()),
         runtime: Default::default(),
         wake: Default::default(),
+        tiktok_auth: Default::default(),
+        tiktok_wake: Default::default(),
     };
 
     tokio::spawn(pipeline::run_loop(app.clone()));
+    tokio::spawn(tiktok::run_worker(app.clone()));
 
     let api = Router::new()
         .route("/health", get(|| async { "ok" }))
@@ -61,7 +69,12 @@ async fn main() -> anyhow::Result<()> {
         .route("/state", get(pipeline::get_state))
         .route("/settings", axum::routing::put(pipeline::put_settings))
         .route("/poll", post(pipeline::poll_now))
-        .route("/hits/{id}", delete(pipeline::delete_hit));
+        .route("/hits/{id}", delete(pipeline::delete_hit))
+        .route("/hits/{id}/tiktok", post(tiktok::queue_hit))
+        .route("/tiktok/status", get(tiktok::status))
+        .route("/tiktok/login", get(tiktok::login))
+        .route("/tiktok/callback", get(tiktok::callback))
+        .route("/tiktok/logout", post(tiktok::logout));
 
     let router = Router::new()
         .nest("/api", api)

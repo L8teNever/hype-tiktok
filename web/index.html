@@ -73,7 +73,7 @@
       </div>
 
       <div id="tab-recent" class="tab hidden">
-        <p class="muted">Die letzten bewerteten Clips – erste Spalte Vorfilter, zweite gründliche Prüfung.</p>
+        <p class="muted">Die letzten bewerteten Clips – links Vorfilter (Haiku), daneben gründliche Prüfung (Sonnet). ✓ = Ja, ✗ = Nein, · = nicht geprüft. Nur ✓ ✓ landet bei Treffer.</p>
         <div id="recent" class="list"></div>
       </div>
 
@@ -97,6 +97,19 @@
             <span id="s-msg" class="muted"></span>
           </div>
         </form>
+        <div class="card">
+          <h3>TikTok</h3>
+          <p id="tt-info" class="muted"></p>
+          <div class="row wrap tt-row">
+            <a id="tt-connect" class="btn" href="/api/tiktok/login">Mit TikTok verbinden</a>
+            <button id="tt-logout" class="ghost hidden">Trennen</button>
+          </div>
+          <label class="check"><input type="checkbox" id="s-tt-auto"> Neue Treffer automatisch als Entwurf zu TikTok schicken</label>
+          <label>Höchstens … automatische Uploads pro Tag <small>(TikTok erlaubt max. 5 offene Entwürfe in 24 h)</small>
+            <input id="s-tt-max" type="number" min="1" max="5">
+          </label>
+          <p class="muted"><span id="tt-msg"></span> Videos landen als Entwurf in deinem TikTok-Postfach – posten musst du in der App.</p>
+        </div>
         <div class="card">
           <h3>Claude</h3>
           <p id="acc-info" class="muted"></p>

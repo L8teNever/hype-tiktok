@@ -9,6 +9,8 @@ services:
       # Twitch-App von https://dev.twitch.tv/console (Kategorie egal, OAuth-Redirect z. B. http://localhost)
       TWITCH_CLIENT_ID: ${TWITCH_CLIENT_ID:-}
       TWITCH_CLIENT_SECRET: ${TWITCH_CLIENT_SECRET:-}
+      TIKTOK_CLIENT_KEY: ${TIKTOK_CLIENT_KEY:-}
+      TIKTOK_CLIENT_SECRET: ${TIKTOK_CLIENT_SECRET:-}
       # optional: Startwerte (danach auf der Seite einstellbar)
       # TWITCH_CHANNELS: "papaplatte,montanablack88"
       # POLL_INTERVAL_S: "300"
