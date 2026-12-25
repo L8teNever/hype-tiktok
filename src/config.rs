@@ -36,6 +36,11 @@ pub struct Config {
     pub whisper_bin: String,
     pub whisper_model: String,
     pub whisper_threads: u32,
+    /// VPN für den TikTok-Browser (WireGuard → SOCKS5 im Container)
+    pub wireproxy_bin: String,
+    pub vpn_socks_port: u16,
+    /// gibt die öffentliche IP als Text zurück (Prüfung durch den Tunnel)
+    pub vpn_check_url: String,
 }
 
 impl Config {
@@ -68,6 +73,9 @@ impl Config {
             whisper_bin: var("WHISPER_BIN").unwrap_or_else(|| "whisper-cli".into()),
             whisper_model: var("WHISPER_MODEL").unwrap_or_else(|| "/opt/whisper/ggml-base.bin".into()),
             whisper_threads: var("WHISPER_THREADS").and_then(|p| p.parse().ok()).unwrap_or(4),
+            wireproxy_bin: var("WIREPROXY_BIN").unwrap_or_else(|| "wireproxy".into()),
+            vpn_socks_port: var("VPN_SOCKS_PORT").and_then(|p| p.parse().ok()).unwrap_or(25344),
+            vpn_check_url: var("VPN_CHECK_URL").unwrap_or_else(|| "https://api.ipify.org".into()),
         };
         for d in [cfg.claude_dir(), cfg.work_dir()] {
             std::fs::create_dir_all(d)?;

@@ -13,6 +13,7 @@ mod tiktok;
 mod tiktok_web;
 mod twitch;
 mod video;
+mod vpn;
 mod web;
 
 use std::sync::{Arc, Mutex};
@@ -39,6 +40,8 @@ pub struct App {
     pub tiktok_wake: Arc<Notify>,
     /// immer nur ein Browser gleichzeitig (Login und Upload teilen sich das Profil)
     pub tiktok_web_lock: Arc<tokio::sync::Mutex<()>>,
+    /// WireGuard-Tunnel für den TikTok-Browser
+    pub vpn: Arc<vpn::Vpn>,
 }
 
 #[tokio::main]
@@ -58,10 +61,12 @@ async fn main() -> anyhow::Result<()> {
         tiktok_auth: Default::default(),
         tiktok_wake: Default::default(),
         tiktok_web_lock: Default::default(),
+        vpn: Default::default(),
     };
 
     tokio::spawn(pipeline::run_loop(app.clone()));
     tokio::spawn(tiktok::run_worker(app.clone()));
+    tokio::spawn(vpn::boot(app.clone()));
 
     let api = Router::new()
         .route("/health", get(|| async { "ok" }))
@@ -82,7 +87,9 @@ async fn main() -> anyhow::Result<()> {
         .route("/tiktok/logout", post(tiktok::logout))
         .route("/tiktok/web/login", post(tiktok_web::login))
         .route("/tiktok/web/logout", post(tiktok_web::logout))
-        .route("/tiktok/web/screenshot", get(tiktok_web::screenshot));
+        .route("/tiktok/web/screenshot", get(tiktok_web::screenshot))
+        .route("/vpn", get(vpn::status).put(vpn::put).delete(vpn::remove))
+        .route("/vpn/check", post(vpn::check));
 
     let router = Router::new()
         .nest("/api", api)

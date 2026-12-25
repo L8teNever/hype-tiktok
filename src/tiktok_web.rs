@@ -52,7 +52,7 @@ fn disconnect(app: &App) {
 }
 
 /// Datei nur für den App-Nutzer lesbar schreiben (über tmp + rename)
-fn write_private(path: &FsPath, data: &[u8]) -> anyhow::Result<()> {
+pub fn write_private(path: &FsPath, data: &[u8]) -> anyhow::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
     let tmp = path.with_extension("tmp");
@@ -82,7 +82,13 @@ impl std::error::Error for ScriptError {}
 async fn run_script(app: &App, args: &[&FsPath], timeout_s: u64) -> anyhow::Result<Value> {
     let mut parts = app.cfg.tiktok_web_cmd.split_whitespace();
     let prog = parts.next().ok_or_else(|| anyhow::anyhow!("TIKTOK_WEB_CMD ist leer"))?;
+    // VPN eingetragen → nur durch den Tunnel, sonst abbrechen (nie direkt vom Server aus)
+    let proxy = crate::vpn::ensure_up(app).await?;
     let mut cmd = tokio::process::Command::new(prog);
+    match proxy {
+        Some(p) => cmd.env("TT_PROXY", p),
+        None => cmd.env_remove("TT_PROXY"),
+    };
     cmd.args(parts).args(args.iter().map(|p| p.as_os_str()));
     cmd.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())

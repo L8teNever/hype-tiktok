@@ -101,3 +101,6 @@ a.btn { display: inline-block; background: var(--accent); color: #fff; border-ra
 .howto code, .howto kbd { background: #0e0e10; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; font-size: 12px; }
 .hit .tt.gepostet, .hit .tt.gepostet_privat { border-left-color: #3ecf6e; }
 a.btn.ghost { background: transparent; border: 1px solid var(--line); color: var(--text); }
+.card h4 { margin: 18px 0 6px; font-size: 14px; }
+#vpn-info.ok { color: var(--ok); }
+#vpn-info.bad { color: var(--err); }

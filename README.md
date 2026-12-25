@@ -58,6 +58,20 @@ Der Container steuert ein echtes Chromium (Playwright, unter `xvfb`) und lädt d
 - **Risiko:** verstößt gegen die TikTok-Nutzungsbedingungen, kann das Konto sperren und bei Änderungen der Seite kaputtgehen.
   Höchstens 10 Videos am Tag.
 
+### VPN nach Hause (optional, WireGuard z. B. aus der FritzBox)
+
+Damit TikTok nicht die Rechenzentrums-IP des Servers sieht, kann **nur der TikTok-Browser** über den eigenen Anschluss laufen:
+in der FritzBox unter Internet → Freigaben → VPN (WireGuard) eine Verbindung für ein **Einzelgerät** anlegen
+(„Gesamten Internetverkehr über VPN senden“), die `.conf` herunterladen und unter Einstellungen → TikTok → „VPN nach Hause“ einfügen.
+
+- Im Container baut `wireproxy` den Tunnel im Userspace (kein `NET_ADMIN`, keine Änderung am Host-Netz) und bietet
+  einen SOCKS5-Proxy auf `127.0.0.1`. Nur Chromium geht darüber (WebRTC ohne Proxy gesperrt); Clips laden und Claude laufen direkt.
+- Übernommen werden nur geprüfte Werte, nur IPv4 (`AllowedIPs` muss `0.0.0.0/0` enthalten). Die Datei liegt als
+  `/data/wireproxy.conf` (0600), der Schlüssel wird nie angezeigt oder geloggt.
+- Vor jedem Login/Upload wird durch den Tunnel die öffentliche IP abgefragt. Klappt das nicht, einmal neu starten
+  (z. B. neue IP der FritzBox nach der Zwangstrennung), sonst **abbrechen** – mit eingetragenem VPN wird nie direkt gepostet.
+- Die FritzBox muss per IPv4 erreichbar sein (bei DS-Lite ohne öffentliche IPv4 klappt es nicht, die Seite sagt das).
+
 ### TikTok-App (optional, offizielle API)
 
 Auf <https://developers.tiktok.com> eine App mit **Login Kit** und **Content Posting API** (Scope `video.upload`)
@@ -85,6 +99,9 @@ anlegen, Redirect-URI `https://<deine-domain>/api/tiktok/callback` eintragen, da
 | `WHISPER_MODEL` | `/opt/whisper/ggml-base.bin` | Whisper-Modell (im Image enthalten) |
 | `WHISPER_THREADS` | `4` | CPU-Threads für Whisper |
 | `TIKTOK_WEB_CMD` | `xvfb-run -a node /opt/tiktok-web/tiktok-web.mjs` | Browser-Upload-Skript (Befehl, an Leerzeichen getrennt) |
+| `WIREPROXY_BIN` | `wireproxy` | WireGuard → SOCKS5 für das VPN (im Image enthalten) |
+| `VPN_SOCKS_PORT` | `25344` | lokaler SOCKS5-Port des Tunnels |
+| `VPN_CHECK_URL` | `https://api.ipify.org` | liefert die öffentliche IP als Text (Prüfung durch den Tunnel) |
 | `YTDLP_BIN` / `FFMPEG_BIN` | `yt-dlp` / `ffmpeg` | Programme für Download und Schnitt (yt-dlp aktualisiert sich nach `/data/bin`) |
 
 ## Hinweise

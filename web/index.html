@@ -127,6 +127,30 @@
             <input id="s-tt-max" type="number" min="1" max="10">
           </label>
           <p class="muted"><span id="tt-msg"></span> <span id="tt-mode"></span></p>
+          <h4>VPN nach Hause (WireGuard)</h4>
+          <p id="vpn-info" class="muted">Lädt …</p>
+          <div id="vpn-form">
+            <label>WireGuard-Konfiguration (aus der FritzBox)
+              <textarea id="vpn-conf" rows="5" autocomplete="off" spellcheck="false" placeholder="[Interface]&#10;PrivateKey = …&#10;Address = …&#10;&#10;[Peer]&#10;…"></textarea>
+            </label>
+            <details class="howto">
+              <summary>So bekommst du die aus der FritzBox</summary>
+              <ol>
+                <li>fritz.box öffnen → <b>Internet</b> → <b>Freigaben</b> → Reiter <b>VPN (WireGuard)</b> → <b>Verbindung hinzufügen</b>.</li>
+                <li><b>Einzelgerät verbinden</b> wählen, Name z. B. „hype-tiktok“.</li>
+                <li>Beim Einrichten <b>„Gesamten Internetverkehr über VPN senden“</b> anhaken.</li>
+                <li>Am Ende <b>Einstellungen herunterladen</b> → die <code>.conf</code>-Datei mit einem Editor öffnen und alles hier einfügen.</li>
+              </ol>
+              <p>Dann geht nur der TikTok-Browser über deinen Anschluss zu Hause – TikTok sieht deine Heim-IP statt eines Rechenzentrums.
+                Clips laden und Claude laufen weiter direkt. Ist die FritzBox nicht erreichbar, wird nichts gepostet.
+                Der Schlüssel bleibt nur auf dem Server und wird hier nie wieder angezeigt.</p>
+            </details>
+          </div>
+          <div class="row wrap tt-row">
+            <button id="vpn-save">VPN speichern</button>
+            <button id="vpn-check" class="ghost hidden">Jetzt prüfen</button>
+            <button id="vpn-remove" class="ghost hidden">Entfernen</button>
+          </div>
           <details class="howto">
             <summary>Offizielle TikTok-API (nur Entwürfe, max. 5 am Tag)</summary>
             <p id="tt-info" class="muted"></p>

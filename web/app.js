@@ -134,6 +134,7 @@ async function refresh() {
   renderRecent();
   renderWarn();
   renderTikTok();
+  refreshVpn();
   if (!state.settingsDirty) fillSettings();
 }
 
@@ -286,6 +287,52 @@ $("ttw-connect").onclick = async () => {
     b.disabled = false; b.textContent = "Verbinden";
     refresh();
   }
+};
+
+// ---------- VPN (WireGuard nach Hause, nur für den TikTok-Browser) ----------
+function renderVpn(v) {
+  const info = $("vpn-info");
+  info.classList.remove("ok", "bad");
+  if (!v.configured) {
+    info.textContent = "Kein VPN – der Browser geht direkt vom Server raus (Rechenzentrums-IP).";
+  } else if (v.busy) {
+    info.textContent = "Prüfe die Verbindung nach Hause …";
+  } else if (v.ip) {
+    info.textContent = `Verbunden ✓ · TikTok sieht ${v.ip}${v.endpoint ? " · über " + v.endpoint : ""}${v.checked_at ? " · geprüft " + ago(v.checked_at) : ""}`;
+    info.classList.add("ok");
+  } else {
+    info.textContent = `Nicht erreichbar ✗ · ${v.error || "noch nicht geprüft"} – bis das klappt, wird nichts zu TikTok hochgeladen.`;
+    info.classList.add("bad");
+  }
+  $("vpn-form").classList.toggle("hidden", !!v.configured);
+  $("vpn-save").classList.toggle("hidden", !!v.configured);
+  $("vpn-check").classList.toggle("hidden", !v.configured);
+  $("vpn-remove").classList.toggle("hidden", !v.configured);
+}
+
+async function refreshVpn() {
+  try { renderVpn(await api("/vpn")); } catch { /* nächster Durchlauf */ }
+}
+
+async function vpnAction(btn, label, fn) {
+  const old = btn.textContent;
+  btn.disabled = true; btn.textContent = label;
+  try { renderVpn(await fn()); } catch (err) { alert(err.message); } finally { btn.disabled = false; btn.textContent = old; }
+}
+
+$("vpn-save").onclick = () => {
+  const config = $("vpn-conf").value.trim();
+  if (!config) { $("vpn-conf").focus(); return; }
+  vpnAction($("vpn-save"), "Speichere …", async () => {
+    const v = await api("/vpn", { method: "PUT", body: { config } });
+    $("vpn-conf").value = "";
+    return v;
+  });
+};
+$("vpn-check").onclick = () => vpnAction($("vpn-check"), "Prüfe …", () => api("/vpn/check", { method: "POST" }));
+$("vpn-remove").onclick = () => {
+  if (!confirm("VPN entfernen? Der TikTok-Browser geht dann wieder direkt vom Server raus.")) return;
+  vpnAction($("vpn-remove"), "…", () => api("/vpn", { method: "DELETE" }));
 };
 
 $("ttw-logout").onclick = async () => {

@@ -35,7 +35,14 @@ async function openProfile(profile) {
     locale: "en-US",
     timezoneId: "Europe/Berlin",
     viewport: { width: 1366, height: 900 },
-    args: ["--disable-blink-features=AutomationControlled", "--disable-dev-shm-usage", "--no-first-run"],
+    // TT_PROXY (socks5://127.0.0.1:…) = WireGuard-Tunnel nach Hause; WebRTC darf dann nicht am Proxy vorbei
+    ...(process.env.TT_PROXY ? { proxy: { server: process.env.TT_PROXY } } : {}),
+    args: [
+      "--disable-blink-features=AutomationControlled",
+      "--disable-dev-shm-usage",
+      "--no-first-run",
+      ...(process.env.TT_PROXY ? ["--force-webrtc-ip-handling-policy=disable_non_proxied_udp"] : []),
+    ],
   });
 }
 
@@ -147,6 +154,36 @@ async function dismissBanners(page) {
   if (b) await b.click({ timeout: 3000 }).catch(() => {});
 }
 
+/// Hinweis-Fenster von TikTok Studio schließen, die über dem Formular liegen und Klicks abfangen:
+/// „Turn on automatic content checks?“ → Cancel (Kontoeinstellungen nicht ungefragt ändern), „New editing features“ → Got it.
+/// Nur Knöpfe INNERHALB dieser Fenster – nie ein allgemeines „Cancel“/„Discard“ des Uploads.
+const POPUPS = [
+  [/Turn on automatic content checks|automatische Inhaltsprüfung/i, /^(Cancel|Abbrechen|Not now|Nicht jetzt)$/i],
+  [/New editing features|Neue Bearbeitungsfunktionen/i, /^(Got it|Verstanden|OK)$/i],
+];
+
+async function dismissPopups(page) {
+  for (let round = 0; round < 3; round++) {
+    let hit = false;
+    for (const f of page.frames()) {
+      for (const [text, btnName] of POPUPS) {
+        // innerstes Element mit dem Text und dem passenden Knopf
+        const box = f.locator("div").filter({ hasText: text }).filter({ has: f.getByRole("button", { name: btnName }) }).last();
+        if (!(await box.isVisible().catch(() => false))) continue;
+        // zu weit gegriffen (ganzes Formular erwischt)? Dann lieber nichts klicken
+        const tooWide = await box.locator("[data-e2e='post_video_button'], .public-DraftEditor-content, input[type='file']").count().catch(() => 1);
+        if (tooWide) continue;
+        const btn = box.getByRole("button", { name: btnName }).first();
+        if (await btn.click({ timeout: 3000 }).then(() => true, () => false)) {
+          hit = true;
+          await sleep(700);
+        }
+      }
+    }
+    if (!hit) return;
+  }
+}
+
 async function gotoStudio(page) {
   await page.goto(STUDIO, { waitUntil: "domcontentloaded", timeout: 60000 });
   await sleep(4000);
@@ -212,7 +249,16 @@ async function setCaption(page, caption, tags) {
     30000,
   );
   if (!editor) throw new Fehler("beschreibung", "Beschreibungsfeld nicht gefunden.");
-  await editor.click();
+  await dismissPopups(page);
+  // liegt noch etwas darüber: Hinweise erneut schließen und einmal nachfassen
+  if (!(await editor.click({ timeout: 10000 }).then(() => true, () => false))) {
+    await dismissPopups(page);
+    await page.keyboard.press("Escape").catch(() => {});
+    await sleep(500);
+    await editor.click({ timeout: 10000 }).catch(() => {
+      throw new Fehler("beschreibung", "Beschreibungsfeld ist von einem TikTok-Hinweis verdeckt (Screenshot in den Einstellungen).");
+    });
+  }
   await page.keyboard.press("Control+A");
   await page.keyboard.press("Delete");
   await sleep(500);
@@ -235,7 +281,7 @@ const EVERYONE = /^(Everyone|Public|Alle|Öffentlich|Jeder)$/i;
 
 /// Sichtbarkeit einstellen. Bei „privat“ wird abgebrochen, wenn es nicht sicher klappt – lieber kein Post als ein öffentlicher.
 async function setVisibility(page, privat) {
-  const label = await waitFind(page, [(f) => f.getByText(/Who can (watch|view) this (video|post)|Wer kann (dieses Video|diesen Beitrag) (ansehen|sehen)/i)], 15000);
+  const label = await waitFind(page, [(f) => f.getByText(/Who can (watch|view|see) this (video|post)|Wer kann (dieses Video|diesen Beitrag) (ansehen|sehen)/i)], 15000);
   if (!label) {
     if (privat) throw new Fehler("sichtbarkeit", "Einstellung „Wer kann das sehen“ nicht gefunden – privat posten nicht sicher möglich, abgebrochen.");
     return;
@@ -299,9 +345,11 @@ async function upload(jobFile, profile, shot) {
     await setCaption(page, job.caption || "", job.tags || []);
 
     step = "sichtbarkeit";
+    await dismissPopups(page);
     await setVisibility(page, job.privat !== false);
 
     step = "posten";
+    await dismissPopups(page);
     btn = await find(page, POST_BTN);
     if (!btn || !(await enabled(btn))) throw new Fehler("posten", "Posten-Knopf nicht mehr aktiv.");
     await btn.click();

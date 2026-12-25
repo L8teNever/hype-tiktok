@@ -1,6 +1,7 @@
 // Kleiner Nachbau von TikTok Studio für Tests von tiktok-web.mjs (TT_BASE_URL=http://127.0.0.1:9911).
 // Angemeldet ist, wer den Cookie sessionid=gut hat. STUB_SELECT=1 → Sichtbarkeit als <select>, sonst eigenes Dropdown.
-// STUB_NO_ONLYME=1 → ohne „Only me“. Was gepostet wurde, steht unter /log.
+// STUB_NO_ONLYME=1 → ohne „Only me“. STUB_POPUPS=1 → nach dem Hochladen legen sich zwei Hinweise über das Formular
+// (wie im echten Studio: „Turn on automatic content checks?“ + „New editing features added“). Was gepostet wurde, steht unter /log.
 import http from "node:http";
 
 const PORT = Number(process.env.STUB_PORT || 9911);
@@ -17,7 +18,7 @@ const page = `<!doctype html><html><body>
 <h1>Upload</h1>
 <input type="file" accept="video/*" id="f">
 <div class="public-DraftEditor-content" contenteditable="true" role="combobox" id="cap" style="min-height:40px;border:1px solid #999"></div>
-<div class="vis"><span>Who can watch this video</span>${dropdown}</div>
+<div class="vis"><span>Who can see this post</span>${dropdown}</div>
 <div class="button-group"><button id="post" data-e2e="post_video_button" disabled>Post</button></div>
 <script>
 const vis = document.getElementById('vis');
@@ -27,9 +28,25 @@ if (vis.tagName !== 'SELECT') {
   vis.onclick = () => { ul.hidden = false; };
   ul.querySelectorAll('li').forEach(li => li.onclick = () => { vis.textContent = li.textContent; ul.hidden = true; });
 }
-document.getElementById('f').onchange = () => setTimeout(() => { document.getElementById('post').disabled = false; }, 1500);
+const popups = ${process.env.STUB_POPUPS === "1"};
+document.getElementById('f').onchange = () => setTimeout(() => {
+  document.getElementById('post').disabled = false;
+  if (!popups) return;
+  // Vollbild-Abdeckung fängt alle Klicks ab, bis beide Hinweise weg sind
+  document.body.insertAdjacentHTML('beforeend', \`
+    <div id="mask" style="position:fixed;inset:0;background:rgba(0,0,0,.4)">
+      <div id="cc" style="background:#fff;margin:80px auto;width:400px;padding:16px"><div><b>Turn on automatic content checks?</b>
+        <p>We'll automatically check your video.</p><button id="cc-cancel">Cancel</button><button id="cc-on">Turn on</button></div></div>
+      <div id="ef" style="background:#eee;position:absolute;right:20px;bottom:20px;padding:12px"><div><b>New editing features added</b>
+        <button id="ef-ok">Got it</button></div></div>
+    </div>\`);
+  const done = () => { if (!document.getElementById('cc') && !document.getElementById('ef')) document.getElementById('mask').remove(); };
+  document.getElementById('cc-cancel').onclick = () => { document.getElementById('cc').remove(); done(); };
+  document.getElementById('cc-on').onclick = () => { window.contentCheck = true; document.getElementById('cc').remove(); done(); };
+  document.getElementById('ef-ok').onclick = () => { document.getElementById('ef').remove(); done(); };
+}, 1500);
 document.getElementById('post').onclick = async () => {
-  await fetch('/record', { method: 'POST', body: JSON.stringify({ caption: document.getElementById('cap').innerText, vis: val(), file: document.getElementById('f').files[0]?.name }) });
+  await fetch('/record', { method: 'POST', body: JSON.stringify({ caption: document.getElementById('cap').innerText, vis: val(), contentCheck: !!window.contentCheck, file: document.getElementById('f').files[0]?.name }) });
   location.href = '/tiktokstudio/content';
 };
 </script></body></html>`;

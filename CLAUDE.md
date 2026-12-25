@@ -23,5 +23,10 @@
   bei „privat“ abbrechen statt öffentlich posten, Erfolg nur bei eindeutigem Signal, kein Captcha-Lösen, keine Wiederholungsschleifen.
 - Browser-Modus testen: `node scripts/test/stub-studio.mjs` (Nachbau von TikTok Studio), Skript mit `TT_BASE_URL=http://127.0.0.1:9911`
   und `TT_HEADLESS=1`; Ende-zu-Ende über das Backend: `scripts/test/e2e-web.sh` (braucht Playwright in `/opt/tiktok-web`, ffmpeg).
+- `vpn.rs`: WireGuard-Konfiguration (FritzBox) → eigene wireproxy-Datei `/data/wireproxy.conf` (0600, nur geprüfte Werte,
+  nur IPv4) → SOCKS5 auf 127.0.0.1, nur für den Browser (`TT_PROXY`). `run_script` ruft `vpn::ensure_up`: VPN eingetragen,
+  aber kein Durchkommen → einmal neu starten, dann abbrechen (nie ohne VPN posten). Schlüssel/Konfig nie loggen oder
+  zurückgeben, wireproxy-Ausgaben verwerfen. Keine Netzänderungen am Host. Test: `scripts/test/e2e-vpn.sh`
+  (zweite wireproxy-Instanz spielt die FritzBox, stub-studio nur im Tunnel erreichbar).
 - Texte und Kommentare auf Deutsch.
 - Prüfen: `cargo build --locked` ohne Warnungen, `cargo test`; Oberfläche im Browser testen.

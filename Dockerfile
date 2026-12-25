@@ -46,6 +46,15 @@ RUN apt-get update \
 COPY scripts/tiktok-web.mjs /opt/tiktok-web/tiktok-web.mjs
 WORKDIR /
 
+# 4) VPN nur für den TikTok-Browser: wireproxy (WireGuard im Userspace → SOCKS5, kein NET_ADMIN, Host bleibt unberührt)
+ARG WIREPROXY_VERSION=v1.1.3
+ARG WIREPROXY_SHA256=e88c1d090740373fc606c1bafd81d9a5eadc642cce5667616e20e9d7a444f51c
+RUN curl -fsSL -o /tmp/wp.tgz https://github.com/windtf/wireproxy/releases/download/${WIREPROXY_VERSION}/wireproxy_linux_amd64.tar.gz \
+ && echo "${WIREPROXY_SHA256}  /tmp/wp.tgz" | sha256sum -c - \
+ && tar -xzf /tmp/wp.tgz -C /usr/local/bin wireproxy \
+ && chmod 755 /usr/local/bin/wireproxy \
+ && rm /tmp/wp.tgz
+
 COPY --from=whisper /out/whisper-cli /usr/local/bin/whisper-cli
 COPY --from=whisper /out/ggml-base.bin /opt/whisper/ggml-base.bin
 COPY --from=build /src/target/release/hype-tiktok /usr/local/bin/hype-tiktok
