@@ -33,7 +33,7 @@
 - `bild.rs`: Sonnet wählt das Hochformat (`bild`: ganz / zoom x,y,zoom / geteilt mit Facecam-Rechteck, plan). Kein Clip-Titel im Video (Wunsch des Nutzers).
   Hook (Einstellung `hook`, Standard an): Sonnet schreibt `bild.hook` (kurz, neugierig machend, nie der Clip-Titel) → `bild::hook_saeubern`
   (nur Buchstaben/Ziffern/harmlose Zeichen, ≤ `HOOK_MAX`) → `untertitel::ass` (Stil H, schwarz auf weißem Kasten, erste `HOOK_S` s,
-  Lage per `\pos`: geteilt auf der Naht y 720, sonst oben). Die ASS-Datei (Untertitel + Hook) schreibt erst `tiktok::render`, also
+  Lage per `\pos`: geteilt auf der Naht y 720, sonst y 360). Die ASS-Datei (Untertitel + Hook) schreibt erst `tiktok::render`, also
   auch ohne PC-Helfer; Opus-Vorschlag ohne Hook behält den alten.
   „geteilt“ (Cam 1080×720 oben, Spiel 1080×1200 unten, wie Twitchs Hochkant-Clips) ist laut Prompt Standard bei Spiel-Clips mit fester Facecam.
   Wie `schnitt`: Modellwert wird in `parse_verdict` entfernt, nur `bild::parse` setzt ihn (Prozent → 0..1, geklemmt, Unsinn → „ganz“).

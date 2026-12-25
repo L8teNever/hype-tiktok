@@ -162,8 +162,8 @@ Style: H,DejaVu Sans,66,&H00000000,&H00000000,&H00FFFFFF,&H00FFFFFF,-1,0,0,0,100
         s.push_str(&format!("Dialogue: 0,{},{},U,,0,0,0,,{}\n", ass_zeit(*v), ass_zeit(*b), t));
     }
     if !hook.is_empty() {
-        // geteilt: auf der Naht zwischen Cam (oben 720 px) und Spiel, sonst oben unter TikToks Leiste
-        let pos = if geteilt { "\\an5\\pos(540,720)" } else { "\\an8\\pos(540,230)" };
+        // geteilt: auf der Naht zwischen Cam (oben 720 px) und Spiel, sonst oben – ca. 1 cm unter TikToks Leiste (Wunsch des Nutzers)
+        let pos = if geteilt { "\\an5\\pos(540,720)" } else { "\\an8\\pos(540,360)" };
         let hook: String = hook.chars().filter(|c| !matches!(c, '{' | '}' | '\\' | '\n' | '\r')).collect();
         s.push_str(&format!("Dialogue: 1,{},{},H,,0,0,0,,{{{pos}}}{hook}\n", ass_zeit(0.0), ass_zeit(HOOK_S)));
     }
