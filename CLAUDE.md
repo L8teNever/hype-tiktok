@@ -62,7 +62,11 @@
   nach Views/Länge; jeder Treffer kommt in `momente` (2 Tage, mit Sonnets Schnitt als Spanne, alte Zustände per
   `momente_nachtragen`). Spätere Clips derselben Szene: nach Haiku-Ja kein Sonnet, `doppelt_von` im Verlauf, `auch` += 1 am Treffer.
   Nur gegen Treffer (Nein-Szenen werden nicht blockiert), vorhandene Treffer werden nie ersetzt. Sonnet bekommt nur die Zahl/Dauern
-  der Geschwister (keine fremden Titel) und im 2. Blick ihre Lage im Fenster. Test: `scripts/test/e2e-moment.sh`.
+  der Geschwister (keine fremden Titel) und im 2. Blick ihre Lage im Fenster.
+  Nachbarn (Lücke ≤ `NACHBAR_S` = 90 s, aber nicht `gleich`, z. B. zwei Stücke desselben Songs): laufen in derselben Gruppe
+  (meiste Views zuerst) bzw. werden wie `unterwegs`-Szenen zurückgestellt; Sonnet bekommt die Nachbar-Treffer nummeriert (Abstand,
+  Länge, deren eigenes `grund`, gesäubert per `clean_lehre`, nie Titel) und darf `gleiche_szene_wie: Nr` sagen → `parse_gleich`
+  (nur Nummer aus der Liste) → `doppelt_merken`. Test: `scripts/test/e2e-moment.sh`.
 - Hochgeladen (`pipeline::UPLOADED`) → `sweep_posted` nimmt den Treffer aus `hits` (nach jedem Upload und beim Start),
   merkt ihn in `posted` (7 Tage, zählt fürs Tageslimit `uploads_last_day`) und hängt den Job an den Verlauf-Eintrag.
   „Entfernen“ (mit Rückfrage) löscht Treffer, Verlauf-Eintrag, Vorschau und Render-Reste; ID bleibt in `seen`; 409 während des Uploads.

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # End-to-End-Test „gleiche Szene“: drei Clips derselben Szene + ein späterer Clip im selben Poll, im nächsten Poll
-# noch ein Clip derselben Szene – solange Szene C noch in Sonnet steckt, wird er zurückgestellt (Prüfung läuft neben dem Poll). Erwartet: 2 Treffer (bester Clip der Szene + späterer), die anderen als „doppelt“
+# noch ein Clip derselben Szene – solange Szene C noch in Sonnet steckt, wird er zurückgestellt (Prüfung läuft neben dem Poll). Dazu „Weiter“ 37 s nach Szene C (Nachbar): Sonnet bekommt Szene Cs Beschreibung und sagt „gleiche_szene_wie“ → doppelt. Erwartet: 2 Treffer (bester Clip der Szene + späterer), die anderen als „doppelt“
 # im Verlauf (ohne Sonnet-Prüfung), Zähler am Treffer, Sonnet bekam den Hinweis auf die weiteren Clips.
 # Voraussetzung: cargo build, python3.
 set -u
@@ -28,7 +28,9 @@ else:
             jetzt += d; hoch = max(hoch, jetzt)
             f.seek(0); f.truncate(); f.write(f"{jetzt} {hoch}")
     zaehle(1); time.sleep(6); zaehle(-1)
-    r = {"interessant": True, "score": 9, "grund": "stark", "nacktheit": False, "mehr_sehen": False}
+    r = {"interessant": True, "score": 9, "grund": "Streamer singt stark den ganzen Song", "nacktheit": False, "mehr_sehen": False}
+    if "gleiche_szene_wie" in prompt:  # Nachbar-Treffer in der Liste → „dasselbe Stück“
+        r["gleiche_szene_wie"] = 1
 print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": json.dumps(r)}))
 EOF
 cat > "$T/twitch.py" <<'EOF'
@@ -50,7 +52,8 @@ class H(BaseHTTPRequestHandler):
         if self.path.startswith("/users"): return self.send({"data": [{"id": "42"}]})
         if self.path.startswith("/games"): return self.send({"data": []})
         n["clips"] += 1
-        data = [clip("SzeneA", 0, 30, 5), clip("SzeneB", 2, 30, 50), clip("SzeneC", 3, 60, 50), clip("Spaeter", 200, 30, 1)]
+        data = [clip("SzeneA", 0, 30, 5), clip("SzeneB", 2, 30, 50), clip("SzeneC", 3, 60, 50), clip("Spaeter", 200, 30, 1),
+                clip("Weiter", 70, 30, 1)]  # 37 s nach Szene C: Nachbar, Sonnet entscheidet (sagt „gleich“)
         if n["clips"] >= 3:
             data.append(clip("SzeneE", 10, 30, 80))  # kommt erst im nächsten Poll – Szene hat schon einen Treffer
         self.send({"data": data, "pagination": {}})
@@ -79,8 +82,8 @@ curl -s -XPOST $A/poll >/dev/null; sleep 2
 curl -s $A/state | python3 -c '
 import json,sys; d=json.load(sys.stdin); ids=[r["clip"]["id"] for r in d["recent"]]
 print("während der Prüfung:", ids, d["pruefung"]); assert "SzeneE" not in ids and d["pruefung"]["aktiv"] >= 1' || fail=1
-warte 4; sleep 1
-curl -s -XPOST $A/poll >/dev/null; warte 5
+warte 5; sleep 1
+curl -s -XPOST $A/poll >/dev/null; warte 6
 curl -s $A/state | python3 -c '
 import json,sys
 d=json.load(sys.stdin)
@@ -88,12 +91,16 @@ print("last_error:", d["last_error"])
 hits=[(h["clip"]["id"], h.get("auch", 0)) for h in d["hits"]]
 rec={r["clip"]["id"]: ((r.get("doppelt_von") or {}).get("id"), bool(r.get("stage2"))) for r in d["recent"]}
 print("Treffer:", hits); print("Verlauf:", rec)
-assert sorted(hits) == [("Spaeter", 0), ("SzeneC", 3)], hits
+assert sorted(hits) == [("Spaeter", 0), ("SzeneC", 4)], hits
 assert rec["SzeneA"] == ("SzeneC", False) and rec["SzeneB"] == ("SzeneC", False) and rec["SzeneE"] == ("SzeneC", False), rec
 assert rec["SzeneC"] == (None, True) and rec["Spaeter"] == (None, True), rec
+assert rec["Weiter"] == ("SzeneC", True), rec
 ' || fail=1
 echo "--- Sonnet-Prompts"
-n=$(grep -c "=====" "$T/sonnet.txt"); echo "Sonnet-Aufrufe: $n"; [ "$n" = 2 ] || fail=1
+n=$(grep -c "=====" "$T/sonnet.txt"); echo "Sonnet-Aufrufe: $n"; [ "$n" = 3 ] || fail=1
+# nur der Nachbar bekam die Liste – mit Sonnets eigener Beschreibung, ohne fremden Titel
+[ "$(grep -c "gleiche_szene_wie" "$T/sonnet.txt")" -ge 1 ] || { echo "Nachbar-Hinweis fehlt"; fail=1; }
+grep -q "1. 37 s davor, 60 s lang: Streamer singt stark den ganzen Song" "$T/sonnet.txt" || { echo "Nachbar-Text fehlt"; fail=1; }
 grep -q "Diese Szene haben noch 2 weitere Zuschauer geclippt (30 s, 30 s)" "$T/sonnet.txt" || { echo "Hinweis fehlt"; fail=1; }
 grep -q "SzeneA\|Titel SzeneB" "$T/sonnet.txt" && { echo "fremde Titel im Hinweis"; fail=1; }
 # zwei verschiedene Szenen (SzeneC, Spaeter) laufen gleichzeitig, Clips derselben Szene nie

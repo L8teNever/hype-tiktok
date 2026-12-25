@@ -10,6 +10,9 @@ use crate::twitch::{parse_rfc3339, Clip};
 pub const KEEP_S: u64 = 2 * 86400;
 /// so viel der kürzeren Spanne muss sich überdecken, damit es dieselbe Szene ist
 const UEBERDECKUNG: f64 = 0.5;
+/// so dicht hintereinander (Lücke zwischen den Spannen, Offsets sind nur ±30 s genau) kann es noch dieselbe Szene sein –
+/// z. B. zwei Stücke desselben Songs. Das entscheidet dann Sonnet (`nachbar`).
+pub const NACHBAR_S: f64 = 90.0;
 
 /// Moment eines Treffers (oder eines neuen Clips zum Vergleichen)
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Default)]
@@ -64,29 +67,57 @@ impl Moment {
     }
 }
 
-/// Dieselbe Szene? Gleicher Kanal und die Zeitspannen überdecken sich zu mind. der Hälfte der kürzeren.
-/// Beide mit Aufzeichnung → VOD-Sekunden (andere Aufzeichnung = anderer Stream), sonst Erstellzeit.
-pub fn gleich(a: &Moment, b: &Moment) -> bool {
+/// Zeitspannen (Ende, Dauer) zweier Momente in derselben Zeitrechnung – None = nicht vergleichbar
+/// (anderer Kanal, andere Aufzeichnung, kaputte Zeit). Beide mit Aufzeichnung → VOD-Sekunden, sonst Erstellzeit.
+fn spannen(a: &Moment, b: &Moment) -> Option<((f64, f64), (f64, f64))> {
     if a.kanal.is_empty() || a.kanal != b.kanal {
-        return false;
+        return None;
     }
     let (ea, eb) = match (a.vod_ende, b.vod_ende) {
         (Some(x), Some(y)) if !a.video_id.is_empty() && !b.video_id.is_empty() => {
             if a.video_id != b.video_id {
-                return false;
+                return None;
             }
             (x, y)
         }
         _ => {
             if a.erstellt == 0 || b.erstellt == 0 {
-                return false;
+                return None;
             }
             (a.erstellt as f64, b.erstellt as f64)
         }
     };
-    let (da, db) = (a.dauer.clamp(5.0, 180.0), b.dauer.clamp(5.0, 180.0));
+    Some(((ea, a.dauer.clamp(5.0, 180.0)), (eb, b.dauer.clamp(5.0, 180.0))))
+}
+
+/// Dieselbe Szene? Gleicher Kanal und die Zeitspannen überdecken sich zu mind. der Hälfte der kürzeren.
+/// Beide mit Aufzeichnung → VOD-Sekunden (andere Aufzeichnung = anderer Stream), sonst Erstellzeit.
+pub fn gleich(a: &Moment, b: &Moment) -> bool {
+    let Some(((ea, da), (eb, db))) = spannen(a, b) else { return false };
     let ueber = ea.min(eb) - (ea - da).max(eb - db);
     ueber >= UEBERDECKUNG * da.min(db)
+}
+
+/// Lücke in Sekunden zwischen den Spannen (0 = überlappen); negativ = `a` liegt vor `b`, positiv = danach
+pub fn abstand(a: &Moment, b: &Moment) -> Option<f64> {
+    let ((ea, da), (eb, db)) = spannen(a, b)?;
+    Some(if ea < eb - db {
+        -(eb - db - ea)
+    } else if eb < ea - da {
+        ea - da - eb
+    } else {
+        0.0
+    })
+}
+
+/// Nah dran (gleich oder höchstens NACHBAR_S Lücke) – solche Clips werden nacheinander geprüft
+pub fn nah(a: &Moment, b: &Moment) -> bool {
+    abstand(a, b).is_some_and(|d| d.abs() <= NACHBAR_S)
+}
+
+/// Nachbar: nah dran, aber nicht sicher dieselbe Szene (Sonnet entscheidet)
+pub fn nachbar(a: &Moment, b: &Moment) -> bool {
+    nah(a, b) && !gleich(a, b)
 }
 
 /// Clips so ordnen, dass bei mehreren Clips derselben Szene der beste zuerst geprüft wird (mehr Views, dann länger).
@@ -175,6 +206,25 @@ mod tests {
         assert!(!gleich(&hugo(1013.0, 60.0, "2026-12-25T17:21:35Z"), &hugo(1059.0, 60.0, "2026-12-25T17:22:01Z")));
         assert!(!gleich(&x("2026-12-25T03:20:55Z", 60.0), &x("2026-12-25T03:21:31Z", 30.0)));
         assert!(!gleich(&x("2026-12-25T05:32:22Z", 30.0), &x("2026-12-25T05:33:49Z", 60.0)));
+    }
+
+    #[test]
+    fn nachbarn_erkennen() {
+        let m = |c: Clip| Moment::of(&c);
+        let hugo = |off: f64, dur: f64| m(clip("h", "LetsHugoTV", "2026-12-25T18:34:21Z", dur, Some(("2968564281", off)), 1));
+        // 25.12.: zwei Stücke desselben Karaoke-Songs („All I want for Christmas“ / „Duet“) → Nachbarn, nicht gleich
+        let (a, b) = (hugo(5389.0, 47.0), hugo(5443.0, 60.0));
+        assert!(!gleich(&a, &b) && nachbar(&a, &b) && nachbar(&b, &a));
+        assert_eq!(abstand(&a, &b), Some(0.0));
+        // 2 Minuten Lücke → weder gleich noch Nachbar
+        let c = hugo(5600.0, 30.0);
+        assert!(!nah(&a, &c) && abstand(&a, &c) == Some(-181.0) && abstand(&c, &a) == Some(181.0));
+        // gleich ist auch nah, aber kein Nachbar
+        let d = hugo(5390.0, 30.0);
+        assert!(gleich(&a, &d) && nah(&a, &d) && !nachbar(&a, &d));
+        // andere Aufzeichnung / anderer Kanal → nie
+        assert!(!nah(&a, &m(clip("x", "LetsHugoTV", "", 47.0, Some(("1", 5443.0)), 1))));
+        assert!(!nah(&a, &m(clip("x", "xQc", "", 47.0, Some(("2968564281", 5443.0)), 1))));
     }
 
     #[test]

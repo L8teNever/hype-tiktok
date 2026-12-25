@@ -104,6 +104,9 @@ pub struct Verdict {
     /// Bildaufteilung fürs Hochformat (Sonnets Vorschlag, von `bild::parse` geprüft und gesetzt)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bild: Option<crate::bild::Bild>,
+    /// Sonnet: Fortsetzung eines Nachbar-Treffers (Index in der Liste) – nur Code setzt es (`parse_gleich`), nie gespeichert
+    #[serde(skip)]
+    pub gleiche_szene: Option<usize>,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -145,6 +148,12 @@ fn parse_verdict(text: &str) -> (Verdict, Value) {
         Ok(verdict) => (verdict, raw),
         Err(_) => (Verdict { grund: format!("Antwort unbrauchbar: {}", text.chars().take(150).collect::<String>()), ..Default::default() }, raw),
     }
+}
+
+/// „gleiche_szene_wie“ prüfen: nur eine Nummer aus der Liste (1..=n) zählt → Index, sonst None
+fn parse_gleich(raw: &Value, n: usize) -> Option<usize> {
+    let nr = raw["gleiche_szene_wie"].as_u64()? as usize;
+    (1..=n).contains(&nr).then(|| nr - 1)
 }
 
 /// Schnitt aus der Antwort prüfen: innerhalb des Fensters, sinnvolle Länge – sonst None (dann bleibt der Clip)
@@ -447,11 +456,12 @@ async fn poll(app: &App, settings: &Settings) -> anyhow::Result<()> {
             Err(e) => errors.push(format!("{login}: {e}")),
         }
     }
-    // gleiche Szene wie ein Clip, der gerade geprüft wird → nächstes Mal (dann greift `als_doppelt`), sonst zwei Treffer
+    // gleiche (oder direkt benachbarte) Szene wie ein Clip, der gerade geprüft wird → nächstes Mal (dann greift
+    // `als_doppelt` bzw. Sonnet sieht den Nachbar-Treffer), sonst zwei Treffer
     let m_unterwegs: Vec<crate::moment::Moment> = unterwegs.iter().map(crate::moment::Moment::of).collect();
     fresh.retain(|c| {
         let m = crate::moment::Moment::of(c);
-        !m_unterwegs.iter().any(|u| crate::moment::gleich(u, &m))
+        !m_unterwegs.iter().any(|u| crate::moment::nah(u, &m))
     });
     // doppelte raus (gleicher Clip in zwei Abfragen), NEUESTE zuerst (Hype ist schnell vorbei), gedeckelt –
     // auch durch die Schlange, damit nichts mehrfach durch den Vorfilter läuft
@@ -490,8 +500,8 @@ async fn poll(app: &App, settings: &Settings) -> anyhow::Result<()> {
         }
     }
 
-    // 3) Kandidaten in die Sonnet-Schlange. Clips derselben Szene bilden eine Gruppe und laufen darin nacheinander
-    //    (bester zuerst) – sonst würden zwei Clips einer Szene gleichzeitig geprüft und beide zum Treffer.
+    // 3) Kandidaten in die Sonnet-Schlange. Clips derselben (oder direkt benachbarten) Szene bilden eine Gruppe und laufen
+    //    darin nacheinander (bester zuerst) – sonst würden zwei Clips einer Szene gleichzeitig geprüft und beide zum Treffer.
     //    Die Prüfung läuft unabhängig weiter; der nächste Poll wartet nicht auf sie.
     let mut gruppen: Vec<Vec<usize>> = Vec::new();
     for (i, clip) in fresh.iter().enumerate() {
@@ -504,7 +514,7 @@ async fn poll(app: &App, settings: &Settings) -> anyhow::Result<()> {
             continue;
         }
         let m = crate::moment::Moment::of(clip);
-        match gruppen.iter_mut().find(|g| g.iter().any(|&j| crate::moment::gleich(&crate::moment::Moment::of(&fresh[j]), &m))) {
+        match gruppen.iter_mut().find(|g| g.iter().any(|&j| crate::moment::nah(&crate::moment::Moment::of(&fresh[j]), &m))) {
             Some(g) => g.push(i),
             None => gruppen.push(vec![i]),
         }
@@ -512,7 +522,9 @@ async fn poll(app: &App, settings: &Settings) -> anyhow::Result<()> {
     save(app);
     {
         let mut p = app.pruef.lock().unwrap();
-        for gruppe in gruppen {
+        for mut gruppe in gruppen {
+            // meiste Views zuerst (stabil: innerhalb einer Szene bleibt `beste_zuerst`) – der stärkste Clip wird der Treffer
+            gruppe.sort_by_key(|&i| std::cmp::Reverse(fresh[i].view_count));
             let clips: Vec<(Clip, Option<Verdict>, Vec<Clip>)> = gruppe
                 .iter()
                 .map(|&i| {
@@ -624,7 +636,16 @@ async fn pruefe_gruppe(app: &App, gruppe: Gruppe) {
             continue;
         }
         let geschwister: Vec<&Clip> = geschwister.iter().collect();
-        match stage2(app, &settings, &clip, &geschwister).await {
+        let nachbarn = nachbar_treffer(app, &clip);
+        match stage2(app, &settings, &clip, &geschwister, &nachbarn).await {
+            // Sonnet: nur ein weiteres Stück einer Szene, die schon Treffer ist → wie doppelt
+            Ok(v2) if v2.gleiche_szene.is_some_and(|i| i < nachbarn.len()) => {
+                let d = nachbarn[v2.gleiche_szene.unwrap_or(0)].verweis.clone();
+                tracing::info!("Clip {}: laut Sonnet dieselbe Szene wie Treffer {} – übersprungen", clip.id, d.id);
+                entry.stage2 = Some(v2);
+                doppelt_merken(&mut app.state.lock().unwrap(), entry, d);
+                app.pruef.lock().unwrap().fehlversuche.remove(&clip.id);
+            }
             Ok(v2) => {
                 entry.hit = v2.interessant;
                 entry.stage2 = Some(v2);
@@ -687,15 +708,62 @@ fn als_doppelt(app: &App, clip: &Clip, entry: &mut Entry) -> bool {
     let Some(d) = st.momente.iter().find(|x| crate::moment::gleich(x, &m)).map(|x| x.verweis()) else {
         return false;
     };
+    tracing::info!("Clip {}: gleiche Szene wie Treffer {} – übersprungen", clip.id, d.id);
+    doppelt_merken(&mut st, entry.clone(), d);
+    true
+}
+
+/// Clip als „doppelt zu Treffer d“ merken: gesehen, im Verlauf mit Verweis, Zähler am Treffer
+fn doppelt_merken(st: &mut PipelineState, mut entry: Entry, d: crate::moment::Verweis) {
     if let Some(h) = st.hits.iter_mut().find(|h| h.clip.id == d.id) {
         h.auch += 1;
     }
-    st.seen.insert(clip.id.clone(), now_unix());
-    tracing::info!("Clip {}: gleiche Szene wie Treffer {} – übersprungen", clip.id, d.id);
+    st.seen.insert(entry.clip.id.clone(), now_unix());
+    entry.hit = false;
     entry.doppelt_von = Some(d);
-    st.recent.insert(0, entry.clone());
+    st.recent.insert(0, entry);
     st.recent.truncate(KEEP_RECENT);
-    true
+}
+
+/// Treffer direkt vor/nach dem Clip im selben Stream (nicht sicher dieselbe Szene) – Sonnet entscheidet
+struct Nachbar {
+    verweis: crate::moment::Verweis,
+    /// z. B. „54 s davor, 47 s lang: <Sonnets eigene Beschreibung, gesäubert>“ (nie der fremde Clip-Titel)
+    text: String,
+}
+
+/// höchstens so viele Nachbar-Treffer zeigen
+const NACHBARN_MAX: usize = 3;
+
+fn nachbar_treffer(app: &App, clip: &Clip) -> Vec<Nachbar> {
+    let m = crate::moment::Moment::of(clip);
+    let st = app.state.lock().unwrap();
+    let mut v: Vec<(f64, Nachbar)> = st
+        .momente
+        .iter()
+        .filter(|x| x.id != clip.id && crate::moment::nachbar(x, &m))
+        .filter_map(|x| {
+            let d = crate::moment::abstand(x, &m)?;
+            let grund = st.hits.iter().chain(st.recent.iter()).find(|e| e.clip.id == x.id).and_then(|e| e.stage2.as_ref()).map(|v| v.grund.as_str())?;
+            let grund = crate::abnahme::clean_lehre(grund)?;
+            let lage = if d == 0.0 { "direkt angrenzend".to_string() } else if d < 0.0 { format!("{:.0} s davor", -d) } else { format!("{d:.0} s danach") };
+            Some((d.abs(), Nachbar { verweis: x.verweis(), text: format!("{lage}, {:.0} s lang: {grund}", x.dauer) }))
+        })
+        .collect();
+    v.sort_by(|a, b| a.0.total_cmp(&b.0));
+    v.into_iter().take(NACHBARN_MAX).map(|x| x.1).collect()
+}
+
+/// Hinweis für Sonnet: Treffer kurz davor/danach im selben Stream (nur gesäuberte eigene Beschreibungen)
+fn nachbar_text(nachbarn: &[Nachbar]) -> String {
+    if nachbarn.is_empty() {
+        return String::new();
+    }
+    let liste: Vec<String> = nachbarn.iter().enumerate().map(|(i, n)| format!("{}. {}", i + 1, n.text)).collect();
+    format!(
+        "\n\nKurz davor/danach gibt es im selben Stream schon diese Treffer (werden bzw. wurden schon als TikTok gepostet):\n{}\nZeigt dieser Clip im Kern dieselbe Szene – nur ein anderes Stück davon (derselbe Song/Auftritt, dasselbe Gespräch oder Thema, dieselbe Aktion) –, setze \"gleiche_szene_wie\" auf die Nummer; dann wird er übersprungen. Neues Thema oder ein eigener, klar anderer Höhepunkt → weglassen.",
+        liste.join("\n")
+    )
 }
 
 /// Fertig geprüften Clip als gesehen merken, Treffer aufnehmen (ggf. automatisch zu TikTok)
@@ -812,10 +880,10 @@ zeilenweise von links oben nach rechts unten in zeitlicher Reihenfolge, Zeitstem
     m
 }
 
-async fn stage2(app: &App, settings: &Settings, clip: &Clip, geschwister: &[&Clip]) -> anyhow::Result<Verdict> {
+async fn stage2(app: &App, settings: &Settings, clip: &Clip, geschwister: &[&Clip], nachbarn: &[Nachbar]) -> anyhow::Result<Verdict> {
     let dir = crate::video::clip_dir(app, clip);
-    let res = stage2_in(app, settings, clip, geschwister, &dir).await;
-    if matches!(&res, Ok(v) if v.interessant) {
+    let res = stage2_in(app, settings, clip, geschwister, nachbarn, &dir).await;
+    if matches!(&res, Ok(v) if v.interessant && v.gleiche_szene.is_none()) {
         crate::bild::keep_still(app, &clip.id, &dir.join(crate::video::STILL)).await;
     }
     let _ = tokio::fs::remove_dir_all(&dir).await;
@@ -859,11 +927,19 @@ fn geschwister_im_fenster(geschwister: &[&Clip], win: &crate::video::Window) -> 
     }
 }
 
-async fn stage2_in(app: &App, settings: &Settings, clip: &Clip, geschwister: &[&Clip], dir: &std::path::Path) -> anyhow::Result<Verdict> {
+async fn stage2_in(
+    app: &App,
+    settings: &Settings,
+    clip: &Clip,
+    geschwister: &[&Clip],
+    nachbarn: &[Nachbar],
+    dir: &std::path::Path,
+) -> anyhow::Result<Verdict> {
     let seen = if settings.thumbnail { crate::video::inspect(app, clip, dir).await } else { Default::default() };
     let vod = settings.thumbnail && crate::video::has_vod(clip);
     let mut media = media_text(&seen, "des Clips");
     media += &geschwister_text(geschwister, settings.thumbnail && crate::video::has_vod(clip));
+    media += &nachbar_text(nachbarn);
     if settings.thumbnail && !seen.sheet {
         media += "\n\nHinweis: Den Clip selbst konntest du nicht ansehen – sei deshalb besonders zurückhaltend.";
     }
@@ -879,7 +955,8 @@ ca. {:.0} s vor bis {:.0} s nach dem Clip zu sehen und kannst selbst den Ausschn
         "}".into()
     };
     let system = format!("{STAGE2_SYSTEM} {NUDITY} {GUARD}");
-    let bild = format!("{} (nur wenn interessant)", crate::bild::FORMAT);
+    let gleich_fmt = if nachbarn.is_empty() { "" } else { ", \"gleiche_szene_wie\": Nummer|null" };
+    let bild = format!("{} (nur wenn interessant){gleich_fmt}", crate::bild::FORMAT);
     // Gestaltungshinweise aus der Endkontrolle (gesäubert, siehe abnahme.rs)
     let bild_prompt = format!("{}{}", crate::bild::PROMPT, crate::abnahme::lehren_text(&app.state.lock().unwrap().lehren));
     let prompt = format!(
@@ -893,7 +970,8 @@ ca. {:.0} s vor bis {:.0} s nach dem Clip zu sehen und kannst selbst den Ausschn
     v.bild = if v.interessant { crate::bild::parse(&raw) } else { None };
     reject_nudity(&mut v);
     v.gesehen = if settings.thumbnail { seen.label.clone() } else { "nur Titel".into() };
-    if !(vod && v.mehr_sehen) {
+    v.gleiche_szene = parse_gleich(&raw, nachbarn.len());
+    if !(vod && v.mehr_sehen) || v.gleiche_szene.is_some() {
         return Ok(v);
     }
 
@@ -926,7 +1004,7 @@ Antwortformat:\n{{\"interessant\": true|false, \"score\": 0-10, \"grund\": \"1�
         win.clip_from,
         win.clip_to,
         geschwister_im_fenster(geschwister, &win),
-        media_text(&seen2, "des Stream-Ausschnitts"),
+        format!("{}{}", media_text(&seen2, "des Stream-Ausschnitts"), nachbar_text(nachbarn)),
         crate::video::CUT_MIN_S,
         crate::video::CUT_MAX_S,
         bild_prompt,
@@ -950,6 +1028,7 @@ Antwortformat:\n{{\"interessant\": true|false, \"score\": 0-10, \"grund\": \"1�
     // Nacktheit im Ausschnitt → ganz verwerfen (nicht auf den Clip zurückfallen, der liegt mitten darin)
     reject_nudity(&mut v2);
     v2.gesehen = format!("{} · dann {}", v.gesehen, seen2.label);
+    v2.gleiche_szene = parse_gleich(&raw2, nachbarn.len());
     if v2.interessant && v2.schnitt.is_none() {
         v2.gesehen += " · Schnitt ungültig, nimmt den Clip";
     }
@@ -1144,6 +1223,21 @@ mod tests {
         // Felder nur, wenn gesetzt
         let v = serde_json::to_value(&st.hits[0]).unwrap();
         assert!(v.get("auch").is_none() && v.get("doppelt_von").is_none());
+    }
+
+    #[test]
+    fn gleiche_szene_nur_aus_der_liste() {
+        let j = |t: &str| serde_json::from_str::<Value>(t).unwrap();
+        assert_eq!(parse_gleich(&j(r#"{"gleiche_szene_wie": 1}"#), 2), Some(0));
+        assert_eq!(parse_gleich(&j(r#"{"gleiche_szene_wie": 2}"#), 2), Some(1));
+        for t in [r#"{"gleiche_szene_wie": 3}"#, r#"{"gleiche_szene_wie": 0}"#, r#"{"gleiche_szene_wie": "1"}"#, r#"{"gleiche_szene_wie": -1}"#,
+                  r#"{"gleiche_szene_wie": null}"#, r#"{"gleiche_szene_wie": 1.5}"#, "{}"] {
+            assert_eq!(parse_gleich(&j(t), 2), None, "{t}");
+        }
+        assert_eq!(parse_gleich(&j(r#"{"gleiche_szene_wie": 1}"#), 0), None);
+        // vom Modell nie direkt übernommen
+        let (v, _) = parse_verdict(r#"{"interessant": true, "gleiche_szene": 0}"#);
+        assert!(v.gleiche_szene.is_none());
     }
 
     #[test]
