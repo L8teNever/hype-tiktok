@@ -25,10 +25,14 @@ const TEXT_STYLE: &str = "fontcolor=white:fontsize=46:borderw=3:bordercolor=blac
 /// letzte Zeile des Blocks (70 % der Höhe), darunter verdeckt TikTok mit Konto/Beschreibung
 const TEXT_Y: i64 = 1344;
 const TEXT_STEP: i64 = 60;
+/// „ganz“: Unterkante des 16:9-Bilds (1080×608 mittig) – der Text fängt darunter an, sonst liegt er auf
+/// eingeblendeter Schrift im Stream (Untertitel, Chat, Overlays)
+const GANZ_UNTEN: i64 = (1920 + 608) / 2;
+const TEXT_ABSTAND: i64 = 24;
 const LINES_MAX: usize = 3;
 /// geteilt: Facecam oben, Spiel unten (1080 breit)
-const CAM_H: u32 = 640;
-const GAME_H: u32 = 1280;
+const CAM_H: u32 = 720;
+const GAME_H: u32 = 1200;
 
 #[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq, Default)]
 #[serde(rename_all = "lowercase")]
@@ -76,13 +80,17 @@ impl Default for Bild {
 
 /// Teil fürs Antwortformat (Prompt)
 pub const PROMPT: &str = "Hochformat: Der Clip ist 16:9, TikTok ist 9:16 hochkant. Lege fest, was zu sehen sein soll (\"bild\"). \
-Die Einstellung gilt starr für den GANZEN Clip – zoome nur, wenn das Wichtige auf allen Bildern ungefähr an derselben Stelle ist, \
+Die Einstellung gilt starr für den GANZEN Clip – zoome nur, wenn das Wichtige auf allen Bildern ungefähr an derselben Stelle ist. \
+STANDARD bei Spiel-Clips mit fester Facecam ist \"geteilt\" (wie Twitchs eigene Hochkant-Clips: Streamer oben, Gameplay unten); \
 sonst \"ganz\". Koordinaten in Prozent des Bildes (0 = links/oben, 100 = rechts/unten), abzulesen an den Bildern. Layouts: \
 \"ganz\" = ganzes Bild klein in der Mitte, oben/unten unscharfer Rand (sicher, z. B. wenn viel im Bild passiert oder Text/Chat wichtig ist); \
 \"zoom\" = Ausschnitt um x/y, zoom 1 = ganze Breite, 1.8 = mittlere Nahaufnahme, 3.2 = füllt den ganzen Hochkant-Bildschirm \
 (dann ist nur ein senkrechter Streifen von ca. 1/3 der Breite zu sehen), max 3.5; \
 \"geteilt\" = Facecam oben (cam = Rechteck der Facecam in Prozent: x, y = linke obere Ecke, b = Breite, h = Höhe), darunter \
-das Spiel als bildfüllender Streifen um x – nur wenn es eine klar erkennbare, feste Facecam gibt. \
+das Spiel als bildfüllender Streifen um x (wähle x so, dass das Wichtige im Spiel drin ist, meist 50). \
+Nimm es, wenn es eine klar erkennbare, feste Facecam gibt, die auf allen Bildern an derselben Stelle ist; das cam-Rechteck \
+eng um die Facecam (ohne Overlay-Rahmen, Chat oder Spielbild daneben). Nicht bei Vollbild-Kamera (Just Chatting) oder wenn \
+die Facecam nur zeitweise da ist. \
 \"text\" = kurzer Titel, der im Video direkt unter twitch.tv/<Kanal> steht (max 60 Zeichen, ohne Emojis und Hashtags; nur leer lassen, wenn wirklich unnötig). \
 \"plan\" = 1 Satz, was man sieht und warum so.";
 
@@ -169,10 +177,52 @@ fn f(n: f64) -> String {
 }
 
 /// ffmpeg-Filter (Eingang [0:v], Ausgang [v], 1080×1920). `text_files` = eine Datei je Textzeile (drawtext textfile).
-pub fn filter(bild: &Bild, channel: &str, font: Option<&str>, text_files: &[PathBuf]) -> String {
+/// `ausschnitt` (nur vom Code gesetzt, siehe `content_box`): Bild ist (zeitweise) bis auf ein Rechteck schwarz → dort nur
+/// dieses Rechteck groß zeigen. Sonnets Zoom/Facecam-Werte gelten dann nicht (beziehen sich aufs volle Bild), der Text schon.
+pub fn filter(bild: &Bild, ausschnitt: Option<&Ausschnitt>, untertitel: Option<&FsPath>, channel: &str, font: Option<&str>, text_files: &[PathBuf]) -> String {
+    let base = layout_filter(bild);
+    let mut s = match ausschnitt {
+        None => base,
+        Some(a) if a.zeiten.is_empty() => aus_filter(a.rect),
+        Some(a) => {
+            // normales Layout, in den schwarzen Abschnitten der Ausschnitt darüber
+            let when: Vec<String> = a.zeiten.iter().take(ZEITEN_MAX).map(|(v, b)| format!("between(t,{},{})", f(*v), f(*b))).collect();
+            format!("{base}[basis];{}[aus];[basis][aus]overlay=x=0:y=0:enable='{}'", aus_filter(a.rect), when.join("+"))
+        }
+    };
+    // Untertitel (ASS-Datei aus untertitel.rs) – nur ein vom Code gebauter Pfad, nie Text in der Kette
+    if let Some(p) = untertitel.filter(|p| crate::untertitel::pfad_ok(p)) {
+        s.push_str(&format!(",subtitles=filename={}", p.display()));
+    }
+    if let Some(font) = font {
+        // Kanal-Hinweis, direkt darunter der Text (gleiche Größe und Art)
+        let name: String = channel.chars().filter(|c| c.is_alphanumeric() || *c == '_').take(40).collect();
+        let rows = text_files.len() as i64 + i64::from(!name.is_empty());
+        let mut y = TEXT_Y - (rows - 1).max(0) * TEXT_STEP;
+        let ganz_sichtbar = bild.layout == Layout::Ganz && !ausschnitt.is_some_and(|a| a.zeiten.is_empty());
+        if ganz_sichtbar {
+            y = y.max(GANZ_UNTEN + TEXT_ABSTAND);
+        }
+        if !name.is_empty() {
+            s.push_str(&format!(
+                ",drawtext=fontfile={font}:text='twitch.tv/{name}':{TEXT_STYLE}:y={y}"
+            ));
+            y += TEXT_STEP;
+        }
+        for p in text_files {
+            s.push_str(&format!(",drawtext=fontfile={font}:textfile={}:expansion=none:{TEXT_STYLE}:y={y}", p.display()));
+            y += TEXT_STEP;
+        }
+    }
+    s.push_str(",format=yuv420p[v]");
+    s
+}
+
+/// Sonnets Layout (ohne Text, ohne Ausgangslabel)
+fn layout_filter(bild: &Bild) -> String {
     let bg = "[0:v]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=8:2,eq=brightness=-0.12,scale=1080:1920,setsar=1[bg];";
     let fit = "scale=w=1080:h=1920:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1";
-    let mut s = match bild.layout {
+    match bild.layout {
         Layout::Ganz => format!("{bg}[0:v]{fit}[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2"),
         Layout::Zoom => {
             let z = f(bild.zoom.clamp(1.0, ZOOM_MAX));
@@ -197,25 +247,214 @@ pub fn filter(bild: &Bild, channel: &str, font: Option<&str>, text_files: &[Path
                 f(cy)
             )
         }
+    }
+}
+
+/// nur das Rechteck groß: zuschneiden, Hintergrund aus demselben Ausschnitt; etwas über der Mitte,
+/// damit der Text unten (TEXT_Y) nicht im Gesicht landet
+fn aus_filter(r: Rect) -> String {
+    let r = clamp_rect(r);
+    format!(
+        "[0:v]crop=w='iw*{}':h='ih*{}':x='iw*{}':y='ih*{}',setsar=1,split[aa][ab];\
+[aa]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=8:2,eq=brightness=-0.12,scale=1080:1920,setsar=1[abg];\
+[ab]scale=w=1080:h=1920:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1[afg];\
+[abg][afg]overlay=x='(W-w)/2':y='max(0,(H-h)/2-{AUS_HOCH})'",
+        f(r.w),
+        f(r.h),
+        f(r.x),
+        f(r.y)
+    )
+}
+
+fn clamp_rect(r: Rect) -> Rect {
+    let (w, h) = (r.w.clamp(0.05, 1.0), r.h.clamp(0.05, 1.0));
+    Rect { x: r.x.clamp(0.0, 1.0 - w), y: r.y.clamp(0.0, 1.0 - h), w, h }
+}
+
+// ---------- Fast schwarzes Bild: sichtbaren Teil finden ----------
+
+/// Ausschnitt um so viel nach oben (px im 1920er-Rahmen), damit unten Platz für Kanal/Text bleibt
+const AUS_HOCH: u32 = 220;
+/// nur wenn der sichtbare Teil höchstens so viel der Fläche ausmacht (im Zweifel nicht zuschneiden)
+const AUS_FLAECHE_MAX: f64 = 0.45;
+/// Rand um den erkannten Teil (Anteil je Seite)
+const AUS_RAND: f64 = 0.02;
+/// Analyse-Raster (cropdetect auf verkleinertem Bild, Ergebnis als Anteile)
+const DET_W: f64 = 320.0;
+const DET_H: f64 = 180.0;
+/// Messungen je Sekunde (Video)
+const DET_FPS: f64 = 10.0;
+/// kürzere helle Unterbrechungen gehören noch zum Abschnitt (Einblendung, Blitz)
+const LUECKE_MAX: f64 = 1.0;
+/// kürzere schwarze Abschnitte zählen nicht
+const ABSCHNITT_MIN: f64 = 3.0;
+const ZEITEN_MAX: usize = 6;
+
+/// Wo das Bild bis auf `rect` schwarz ist. `zeiten` leer = immer (ganzer Clip/Standbild), sonst Abschnitte in Sekunden.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ausschnitt {
+    pub rect: Rect,
+    pub zeiten: Vec<(f64, f64)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Probe {
+    /// nur dieser Teil (x1, x2, y1, y2 im Raster) hat Inhalt
+    Klein(f64, f64, f64, f64),
+    /// ganz schwarz – zählt weder dafür noch dagegen
+    Schwarz,
+    /// normales Bild
+    Voll,
+}
+
+fn flaeche(x1: f64, x2: f64, y1: f64, y2: f64) -> (f64, f64) {
+    ((x2 - x1 + 1.0) / DET_W, (y2 - y1 + 1.0) / DET_H)
+}
+
+fn probe(line: &str) -> Option<(f64, Probe)> {
+    let val = |k: &str| -> Option<f64> {
+        let i = line.find(&format!(" {k}:"))?;
+        line[i + k.len() + 2..].split_whitespace().next()?.parse::<f64>().ok()
     };
-    if let Some(font) = font {
-        // Kanal-Hinweis, direkt darunter der Text (gleiche Größe und Art)
-        let name: String = channel.chars().filter(|c| c.is_alphanumeric() || *c == '_').take(40).collect();
-        let rows = text_files.len() as i64 + i64::from(!name.is_empty());
-        let mut y = TEXT_Y - (rows - 1).max(0) * TEXT_STEP;
-        if !name.is_empty() {
-            s.push_str(&format!(
-                ",drawtext=fontfile={font}:text='twitch.tv/{name}':{TEXT_STYLE}:y={y}"
-            ));
-            y += TEXT_STEP;
-        }
-        for p in text_files {
-            s.push_str(&format!(",drawtext=fontfile={font}:textfile={}:expansion=none:{TEXT_STYLE}:y={y}", p.display()));
-            y += TEXT_STEP;
+    let (x1, x2, y1, y2, t) = (val("x1")?, val("x2")?, val("y1")?, val("y2")?, val("t")?);
+    if !t.is_finite() {
+        return None;
+    }
+    if x2 < x1 || y2 < y1 {
+        return Some((t, Probe::Schwarz));
+    }
+    if !(x1 >= 0.0 && y1 >= 0.0 && x2 < DET_W && y2 < DET_H) {
+        return Some((t, Probe::Voll));
+    }
+    let (w, h) = flaeche(x1, x2, y1, y2);
+    if w < 0.08 || h < 0.08 || w * h > AUS_FLAECHE_MAX {
+        // winzige Pünktchen oder großer Inhalt → wie normales Bild behandeln (im Zweifel nicht zuschneiden)
+        return Some((t, Probe::Voll));
+    }
+    Some((t, Probe::Klein(x1, x2, y1, y2)))
+}
+
+/// Ein Lauf: Zeiten erste/letzte kleine Messung und vereinigte Box
+#[derive(Clone, Copy)]
+struct Lauf {
+    von: f64,
+    bis: f64,
+    b: (f64, f64, f64, f64),
+}
+
+fn vereinigt(a: (f64, f64, f64, f64), b: (f64, f64, f64, f64)) -> (f64, f64, f64, f64) {
+    (a.0.min(b.0), a.1.max(b.1), a.2.min(b.2), a.3.max(b.3))
+}
+
+fn passt(b: (f64, f64, f64, f64)) -> bool {
+    let (w, h) = flaeche(b.0, b.1, b.2, b.3);
+    w * h <= AUS_FLAECHE_MAX
+}
+
+/// cropdetect-Ausgabe (eine Zeile je Bild, reset=1) → wo nur ein kleiner Teil zu sehen ist
+pub fn parse_cropdetect(log: &str) -> Option<Ausschnitt> {
+    let probes: Vec<(f64, Probe)> = log.lines().filter(|l| l.contains("x1:") && l.contains(" t:")).filter_map(probe).collect();
+    let (first, last) = (probes.first()?.0, probes.last()?.0);
+    let step = 1.0 / DET_FPS;
+    // Läufe aus kleinen Bildern; schwarze Bilder neutral, kurze volle Unterbrechungen überbrückt
+    let mut laeufe: Vec<Lauf> = Vec::new();
+    let mut cur: Option<Lauf> = None;
+    let mut voll_seit: Option<f64> = None;
+    for &(t, p) in &probes {
+        match p {
+            Probe::Klein(x1, x2, y1, y2) => {
+                voll_seit = None;
+                let b = (x1, x2, y1, y2);
+                cur = Some(match cur {
+                    Some(l) => Lauf { bis: t, b: vereinigt(l.b, b), ..l },
+                    None => Lauf { von: t, bis: t, b },
+                });
+            }
+            Probe::Schwarz => {}
+            Probe::Voll => {
+                let seit = *voll_seit.get_or_insert(t);
+                if t - seit >= LUECKE_MAX {
+                    if let Some(l) = cur.take() {
+                        laeufe.push(l);
+                    }
+                }
+            }
         }
     }
-    s.push_str(",format=yuv420p[v]");
-    s
+    laeufe.extend(cur);
+    // ganzer Clip bzw. Standbild: kein Mindestmaß
+    let alles = |l: &Lauf| l.von <= first && l.bis >= last;
+    laeufe.retain(|l| alles(l) || l.bis - l.von >= ABSCHNITT_MIN);
+    if laeufe.is_empty() {
+        return None;
+    }
+    // ein Rechteck für alle Abschnitte (springt nicht); zu groß → nur der längste Abschnitt
+    let mut b = laeufe.iter().map(|l| l.b).reduce(vereinigt)?;
+    if !passt(b) {
+        let l = *laeufe.iter().max_by(|a, c| (a.bis - a.von).total_cmp(&(c.bis - c.von)))?;
+        laeufe = vec![l];
+        b = l.b;
+        if !passt(b) {
+            return None;
+        }
+    }
+    let (w, h) = flaeche(b.0, b.1, b.2, b.3);
+    let (x, y) = ((b.0 / DET_W - AUS_RAND).max(0.0), (b.2 / DET_H - AUS_RAND).max(0.0));
+    let rect = clamp_rect(Rect { x, y, w: (w + 2.0 * AUS_RAND).min(1.0 - x), h: (h + 2.0 * AUS_RAND).min(1.0 - y) });
+    if laeufe.len() == 1 && alles(&laeufe[0]) {
+        return Some(Ausschnitt { rect, zeiten: Vec::new() });
+    }
+    // Grenzen eine Messung nach innen (lieber kurz normal als das volle Bild in die Ecke zuschneiden);
+    // am Clip-Anfang/-Ende offen lassen
+    let zeiten = laeufe
+        .iter()
+        .map(|l| {
+            let von = if l.von <= first { 0.0 } else { l.von + step };
+            let bis = if l.bis >= last { 100_000.0 } else { l.bis };
+            (von, bis)
+        })
+        .filter(|(v, b)| b > v)
+        .take(ZEITEN_MAX)
+        .collect::<Vec<_>>();
+    (!zeiten.is_empty()).then_some(Ausschnitt { rect, zeiten })
+}
+
+/// Ist das Bild (Video oder Standbild) – ganz oder zeitweise – bis auf einen kleinen Teil schwarz?
+pub async fn content_box(app: &App, src: &FsPath) -> Option<Ausschnitt> {
+    // Standbild: ohne fps (würde das einzige Bild verwerfen)
+    let still = src.extension().is_some_and(|e| e.eq_ignore_ascii_case("jpg"));
+    let fps = if still { String::new() } else { format!("fps={DET_FPS},") };
+    let mut cmd = tokio::process::Command::new(&app.cfg.ffmpeg_bin);
+    cmd.args(["-hide_banner", "-nostats", "-loglevel", "info", "-i"])
+        .arg(src)
+        .args([
+            "-an",
+            "-vf",
+            &format!("{fps}scale={DET_W}:{DET_H},cropdetect=limit=24:round=2:reset=1:skip=0"),
+            "-t",
+            "180",
+            "-f",
+            "null",
+            "-",
+        ])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    let out = tokio::time::timeout(std::time::Duration::from_secs(180), cmd.output()).await.ok()?.ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let a = parse_cropdetect(&String::from_utf8_lossy(&out.stderr));
+    if let Some(a) = &a {
+        tracing::info!(
+            "Bild teils nur schwarz, zeige dort nur den sichtbaren Teil ({:.0}×{:.0} %, {} Abschnitt(e))",
+            a.rect.w * 100.0,
+            a.rect.h * 100.0,
+            a.zeiten.len().max(1)
+        );
+    }
+    a
 }
 
 /// Textzeilen als Dateien neben `base` ablegen (drawtext liest sie, kein Escaping nötig) – Aufrufer löscht sie
@@ -246,6 +485,20 @@ pub async fn keep_still(app: &App, clip_id: &str, from: &FsPath) {
         let id = crate::tiktok::safe_id(clip_id);
         let _ = tokio::fs::rename(from, dir.join(format!("{id}.src.jpg"))).await;
         let _ = tokio::fs::remove_file(dir.join(format!("{id}.jpg"))).await;
+        let _ = tokio::fs::remove_file(dir.join(format!("{id}.ausschnitt"))).await;
+    }
+}
+
+/// beim Start: fertige Vorschauen (Bild/Video) verwerfen, damit Änderungen am Hochformat sofort sichtbar sind;
+/// die Quellbilder (`.src.jpg`) bleiben
+pub fn clear_rendered(app: &App) {
+    let Ok(rd) = std::fs::read_dir(preview_dir(app)) else { return };
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        let rendered = (name.ends_with(".jpg") && !name.ends_with(".src.jpg")) || name.ends_with(".mp4") || name.ends_with(".ausschnitt");
+        if rendered {
+            let _ = std::fs::remove_file(e.path());
+        }
     }
 }
 
@@ -253,7 +506,7 @@ pub async fn forget(app: &App, clip_id: &str) {
     let dir = preview_dir(app);
     let id = crate::tiktok::safe_id(clip_id);
     VIDEO_JOBS.lock().unwrap().remove(&id);
-    for f in [format!("{id}.src.jpg"), format!("{id}.jpg"), format!("{id}.mp4")] {
+    for f in [format!("{id}.src.jpg"), format!("{id}.jpg"), format!("{id}.ausschnitt"), format!("{id}.mp4")] {
         let _ = tokio::fs::remove_file(dir.join(f)).await;
     }
 }
@@ -263,12 +516,20 @@ static PREVIEW_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new
 /// GET /api/hits/{id}/preview → JPEG 1080×1920, so wie das TikTok aussähe
 pub async fn preview(State(app): State<App>, Path(id): Path<String>) -> Response {
     match render_preview(&app, &id).await {
-        Ok(bytes) => ([(header::CONTENT_TYPE, "image/jpeg"), (header::CACHE_CONTROL, "private, no-cache")], bytes).into_response(),
+        Ok((bytes, aus)) => (
+            [
+                (header::CONTENT_TYPE, "image/jpeg"),
+                (header::CACHE_CONTROL, "private, no-cache"),
+                (header::HeaderName::from_static("x-ausschnitt"), if aus { "1" } else { "0" }),
+            ],
+            bytes,
+        )
+            .into_response(),
         Err(e) => (StatusCode::NOT_FOUND, format!("Keine Vorschau: {e}")).into_response(),
     }
 }
 
-async fn render_preview(app: &App, id: &str) -> anyhow::Result<Vec<u8>> {
+async fn render_preview(app: &App, id: &str) -> anyhow::Result<(Vec<u8>, bool)> {
     let (bild, channel, thumb) = {
         let st = app.state.lock().unwrap();
         let h = st.hits.iter().find(|h| h.clip.id == id).ok_or_else(|| anyhow::anyhow!("Treffer unbekannt"))?;
@@ -279,12 +540,14 @@ async fn render_preview(app: &App, id: &str) -> anyhow::Result<Vec<u8>> {
     anyhow::ensure!(!sid.is_empty(), "ungültige ID");
     let dir = preview_dir(app);
     let (src, out) = (dir.join(format!("{sid}.src.jpg")), dir.join(format!("{sid}.jpg")));
-    if let Ok(b) = tokio::fs::read(&out).await {
-        return Ok(b);
+    let mark = dir.join(format!("{sid}.ausschnitt"));
+    let cached = || async { Some((tokio::fs::read(&out).await.ok()?, mark.exists())) };
+    if let Some(c) = cached().await {
+        return Ok(c);
     }
     let _slot = PREVIEW_SLOTS.acquire().await?;
-    if let Ok(b) = tokio::fs::read(&out).await {
-        return Ok(b);
+    if let Some(c) = cached().await {
+        return Ok(c);
     }
     tokio::fs::create_dir_all(&dir).await?;
     if !src.exists() {
@@ -292,21 +555,26 @@ async fn render_preview(app: &App, id: &str) -> anyhow::Result<Vec<u8>> {
         anyhow::ensure!(thumb.starts_with("https://"), "kein Vorschaubild");
         app.twitch.download(&thumb, &src).await?;
     }
+    let aus = content_box(app, &src).await;
+    let _ = tokio::fs::remove_file(&mark).await;
     let files = write_text_files(&bild, &dir.join(format!("{sid}.vorschau"))).await?;
     // erst unter anderem Namen schreiben, dann umbenennen – sonst liest ein zweiter Aufruf ein halbes Bild
     let tmp = dir.join(format!("{sid}.neu.jpg"));
     let mut cmd = tokio::process::Command::new(&app.cfg.ffmpeg_bin);
     cmd.args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
         .arg(&src)
-        .args(["-filter_complex", &filter(&bild, &channel, font(), &files), "-map", "[v]", "-frames:v", "1", "-q:v", "4"])
+        .args(["-filter_complex", &filter(&bild, aus.as_ref(), None, &channel, font(), &files), "-map", "[v]", "-frames:v", "1", "-q:v", "4"])
         .arg(&tmp);
     let res = crate::tiktok::run_cmd(cmd, "ffmpeg (Vorschau)", 60).await;
     for p in files {
         let _ = tokio::fs::remove_file(p).await;
     }
     res?;
+    if aus.is_some() {
+        tokio::fs::write(&mark, "").await?;
+    }
     tokio::fs::rename(&tmp, &out).await?;
-    Ok(tokio::fs::read(&out).await?)
+    Ok((tokio::fs::read(&out).await?, aus.is_some()))
 }
 
 #[cfg(test)]
@@ -342,15 +610,102 @@ mod tests {
 
     #[test]
     fn filter_ohne_sonderzeichen() {
-        let f = filter(&Bild::default(), "pa'pa:platte", Some(FONT), &[]);
+        let f = filter(&Bild::default(), None, None, "pa'pa:platte", Some(FONT), &[]);
         assert!(f.contains("twitch.tv/papaplatte") && f.ends_with("[v]"));
-        assert!(!filter(&Bild::default(), "x", None, &[]).contains("drawtext"));
+        assert!(!filter(&Bild::default(), None, None, "x", None, &[]).contains("drawtext"));
+    }
+
+    /// cropdetect-Zeilen: je Eintrag (von_s, bis_s, Box) im Takt von DET_FPS
+    fn log(teile: &[(f64, f64, (i32, i32, i32, i32))]) -> String {
+        let mut out = String::new();
+        for &(von, bis, (x1, x2, y1, y2)) in teile {
+            let mut t = von;
+            while t < bis - 1e-9 {
+                out.push_str(&format!(
+                    "[Parsed_cropdetect_2 @ 0x1] x1:{x1} x2:{x2} y1:{y1} y2:{y2} w:1 h:1 x:0 y:0 pts:1 t:{t:.6} limit:0.09 crop=1:1:0:0\n"
+                ));
+                t += 1.0 / DET_FPS;
+            }
+        }
+        out
+    }
+    const CAM: (i32, i32, i32, i32) = (0, 80, 122, 179);
+    const VOLL: (i32, i32, i32, i32) = (0, 319, 0, 179);
+    const SCHWARZ: (i32, i32, i32, i32) = (319, 0, 179, 0);
+
+    #[test]
+    fn ausschnitt_erkennen() {
+        // ganzer Clip nur Facecam unten links → immer, Rechteck mit Rand
+        let a = parse_cropdetect(&log(&[(0.0, 10.0, CAM)])).unwrap();
+        assert!(a.zeiten.is_empty());
+        assert!(a.rect.x == 0.0 && a.rect.y + a.rect.h <= 1.0 + 1e-9 && a.rect.w < 0.3 && a.rect.h < 0.4);
+        // Standbild (eine Zeile) zählt auch
+        assert!(parse_cropdetect(&log(&[(0.0, 0.1, CAM)])).unwrap().zeiten.is_empty());
+        // wie der Trymacs-Clip: erst Facecam auf Schwarz, ab 19 s Vollbild → nur 0..~19 s
+        let a = parse_cropdetect(&log(&[(0.0, 19.0, CAM), (19.0, 45.0, VOLL)])).unwrap();
+        assert_eq!(a.zeiten.len(), 1);
+        assert_eq!(a.zeiten[0].0, 0.0);
+        assert!(a.zeiten[0].1 <= 19.0 && a.zeiten[0].1 > 18.0);
+        // Vollbild, dann Facecam bis zum Ende → Anfang eine Messung nach innen, Ende offen
+        let a = parse_cropdetect(&log(&[(0.0, 10.0, VOLL), (10.0, 20.0, CAM)])).unwrap();
+        assert!(a.zeiten[0].0 > 10.0 && a.zeiten[0].1 > 1000.0);
+        // kurze Einblendung (0,6 s) in der Schwarzphase und schwarze Bilder unterbrechen nicht
+        let a = parse_cropdetect(&log(&[(0.0, 5.0, CAM), (5.0, 5.6, VOLL), (5.6, 8.0, SCHWARZ), (8.0, 12.0, CAM), (12.0, 30.0, VOLL)])).unwrap();
+        assert_eq!(a.zeiten.len(), 1);
+        assert!(a.zeiten[0].1 > 11.0);
+        // zu kurz schwarz (2 s) → nichts
+        assert_eq!(parse_cropdetect(&log(&[(0.0, 10.0, VOLL), (10.0, 12.0, CAM), (12.0, 20.0, VOLL)])), None);
+        // normales Bild, ganz schwarz, zu großer Inhalt, winzig, Unsinn → nichts
+        assert_eq!(parse_cropdetect(&log(&[(0.0, 10.0, VOLL)])), None);
+        assert_eq!(parse_cropdetect(&log(&[(0.0, 10.0, SCHWARZ)])), None);
+        assert_eq!(parse_cropdetect(&log(&[(0.0, 10.0, (0, 200, 0, 179))])), None);
+        assert_eq!(parse_cropdetect(&log(&[(0.0, 10.0, (10, 14, 10, 14))])), None);
+        assert_eq!(parse_cropdetect(&log(&[(0.0, 10.0, (-5, 40, 0, 40))])), None);
+        assert_eq!(parse_cropdetect("kein cropdetect"), None);
+        // zwei Abschnitte an verschiedenen Stellen → zusammen zu groß → nur der längere
+        let a = parse_cropdetect(&log(&[(0.0, 5.0, CAM), (5.0, 10.0, VOLL), (10.0, 18.0, (200, 319, 0, 100)), (18.0, 25.0, VOLL)])).unwrap();
+        assert_eq!(a.zeiten.len(), 1);
+        assert!(a.zeiten[0].0 > 10.0 && a.rect.x > 0.5);
+    }
+
+    #[test]
+    fn range_in_haeppchen() {
+        let mb = 1024 * 1024;
+        assert_eq!(range_haeppchen("bytes=0-", 37 * mb).as_deref(), Some("bytes=0-2097151"));
+        assert_eq!(range_haeppchen("bytes=100-", 37 * mb).as_deref(), Some("bytes=100-2097251"));
+        assert_eq!(range_haeppchen("bytes=0-", mb), None); // klein genug
+        assert_eq!(range_haeppchen("bytes=0-1", 37 * mb), None); // schon begrenzt
+        assert_eq!(range_haeppchen("bytes=-500", 37 * mb), None);
+        assert_eq!(range_haeppchen("bytes=0-,5-", 37 * mb), None);
+        assert_eq!(range_haeppchen("murks", 37 * mb), None);
+    }
+
+    #[test]
+    fn filter_mit_ausschnitt() {
+        let ohne = filter(&Bild::default(), None, None, "trymacs", Some(FONT), &[]);
+        // Untertitel: nur sauberer Pfad kommt in die Kette
+        let u = filter(&Bild::default(), None, Some(FsPath::new("/data/work/vorschau/a.ass")), "trymacs", Some(FONT), &[]);
+        assert!(u.contains(",subtitles=filename=/data/work/vorschau/a.ass,drawtext"));
+        assert!(!filter(&Bild::default(), None, Some(FsPath::new("/x/a'b.ass")), "t", None, &[]).contains("subtitles"));
+        assert!(!ohne.contains("split") && !ohne.contains("[basis]"));
+        let z = Bild { layout: Layout::Zoom, zoom: 3.0, ..Bild::default() };
+        let immer = Ausschnitt { rect: Rect { x: 0.9, y: 0.6, w: 0.3, h: 0.5 }, zeiten: vec![] };
+        let f = filter(&z, Some(&immer), None, "trymacs", Some(FONT), &[]);
+        // Sonnets Zoom gilt nicht, Rechteck wird ins Bild geklemmt (x ≤ 1 − w)
+        assert!(f.starts_with("[0:v]crop=w='iw*0.3000':h='ih*0.5000':x='iw*0.7000':y='ih*0.5000'"));
+        assert!(!f.contains("iw/3") && f.contains("twitch.tv/trymacs") && f.ends_with("[v]"));
+        // zeitweise: Zoom bleibt, Ausschnitt nur in den Abschnitten darüber
+        let zeitweise = Ausschnitt { zeiten: vec![(0.0, 18.8), (30.2, 40.0)], ..immer };
+        let f = filter(&z, Some(&zeitweise), None, "trymacs", Some(FONT), &[]);
+        assert!(f.contains("iw/3") && f.contains("[basis][aus]overlay=x=0:y=0:enable='between(t,0.0000,18.8000)+between(t,30.2000,40.0000)'"));
+        assert!(f.find("[aus]").unwrap() < f.find("twitch.tv").unwrap());
     }
 
     #[test]
     fn text_direkt_unter_kanal() {
         let t = [PathBuf::from("/w/a.t0.txt"), PathBuf::from("/w/a.t1.txt")];
-        let f = filter(&Bild::default(), "trymacs", Some(FONT), &t);
+        let zoom = Bild { layout: Layout::Zoom, zoom: 2.0, ..Bild::default() };
+        let f = filter(&zoom, None, None, "trymacs", Some(FONT), &t);
         let kanal = f.find("twitch.tv/trymacs").unwrap();
         let t0 = f.find("a.t0.txt").unwrap();
         assert!(kanal < t0 && t0 < f.find("a.t1.txt").unwrap());
@@ -358,6 +713,14 @@ mod tests {
         assert!(f.contains(&format!("a.t1.txt:expansion=none:{TEXT_STYLE}:y={TEXT_Y}")));
         assert!(f.contains(&format!("{TEXT_STYLE}:y={}", TEXT_Y - 2 * TEXT_STEP)));
         assert_eq!(f.matches("fontsize=").count(), 3);
+        // „ganz“: Block rutscht unter das 16:9-Bild (nicht auf die Schrift im Stream)
+        let f = filter(&Bild::default(), None, None, "trymacs", Some(FONT), &t);
+        let oben = GANZ_UNTEN + TEXT_ABSTAND;
+        assert!(f.contains(&format!("twitch.tv/trymacs':{TEXT_STYLE}:y={oben}")));
+        assert!(f.contains(&format!("a.t1.txt:expansion=none:{TEXT_STYLE}:y={}", oben + 2 * TEXT_STEP)));
+        // eine Zeile liegt ohnehin darunter
+        let f = filter(&Bild::default(), None, None, "trymacs", Some(FONT), &[]);
+        assert!(f.contains(&format!(":y={TEXT_Y}")));
     }
 }
 
@@ -477,8 +840,24 @@ pub async fn video_file_get(State(app): State<App>, Path(id): Path<String>, req:
     if sid.is_empty() || !file.is_file() {
         return (StatusCode::NOT_FOUND, "Noch kein Vorschau-Video").into_response();
     }
+    // Offene Range („bytes=N-“) nur in Häppchen beantworten: der Browser holt den Rest von selbst nach.
+    // Sonst geht die ganze Datei in einer Antwort raus, und Proxys (Tunnel o. Ä.) brechen große Videos ab.
+    let mut req = req;
+    let size = std::fs::metadata(&file).map(|m| m.len()).unwrap_or(0);
+    let range = req.headers().get(header::RANGE).and_then(|v| v.to_str().ok()).map(str::to_owned);
+    if let Some(neu) = range.and_then(|r| range_haeppchen(&r, size)) {
+        req.headers_mut().insert(header::RANGE, neu.parse().unwrap());
+    }
     // ServeFile kann nicht fehlschlagen (Infallible), Lesefehler kommen als Statuscode
     let Ok(mut r) = tower_http::services::ServeFile::new_with_mime(&file, &"video/mp4".parse().unwrap()).oneshot(req).await;
     r.headers_mut().insert(header::CACHE_CONTROL, "private, no-cache".parse().unwrap());
     r.into_response()
+}
+
+const HAEPPCHEN: u64 = 2 * 1024 * 1024;
+
+/// „bytes=N-“ → „bytes=N-(N+2 MB−1)“, wenn die Datei länger ist; alles andere bleibt (None).
+fn range_haeppchen(range: &str, size: u64) -> Option<String> {
+    let start: u64 = range.trim().strip_prefix("bytes=")?.strip_suffix('-')?.parse().ok()?;
+    (start.checked_add(HAEPPCHEN)? < size).then(|| format!("bytes={}-{}", start, start + HAEPPCHEN - 1))
 }

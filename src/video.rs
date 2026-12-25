@@ -266,7 +266,7 @@ pub fn srt_lines(srt: &str, max: usize) -> String {
     cut(out.join("\n"), max)
 }
 
-fn parse_srt_time(t: &str) -> Option<f64> {
+pub fn parse_srt_time(t: &str) -> Option<f64> {
     let (hms, ms) = t.split_once(',').unwrap_or((t, "0"));
     let p: Vec<f64> = hms.split(':').map(|x| x.parse().ok()).collect::<Option<_>>()?;
     let [h, m, s] = p[..] else { return None };

@@ -6,6 +6,7 @@
 
 mod auth;
 mod bild;
+mod moment;
 mod claude;
 mod config;
 mod login;
@@ -13,6 +14,7 @@ mod pipeline;
 mod tiktok;
 mod tiktok_web;
 mod twitch;
+mod untertitel;
 mod video;
 mod vpn;
 mod web;
@@ -65,6 +67,7 @@ async fn main() -> anyhow::Result<()> {
         vpn: Default::default(),
     };
 
+    bild::clear_rendered(&app);
     tokio::spawn(pipeline::run_loop(app.clone()));
     tokio::spawn(tiktok::run_worker(app.clone()));
     tokio::spawn(vpn::boot(app.clone()));

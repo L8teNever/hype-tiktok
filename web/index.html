@@ -130,7 +130,8 @@
             <button id="ttw-logout" class="ghost hidden">Trennen</button>
             <a id="ttw-shot" class="btn ghost hidden" href="/api/tiktok/web/screenshot" target="_blank" rel="noopener">Letzter Screenshot</a>
           </div>
-          <label class="check"><input type="checkbox" id="s-tt-privat"> Als „Nur ich“ posten (privat) – zum Testen, später ausschalten</label>
+          <label class="check"><input type="checkbox" id="s-tt-privat"> Als „Nur ich“ posten (privat) – aus = der TikTok-Knopf postet öffentlich</label>
+          <label class="check"><input type="checkbox" id="s-tt-ut"> Untertitel ins Video (Ton wird mit Whisper abgeschrieben)</label>
           <label class="check"><input type="checkbox" id="s-tt-auto"> Neue Treffer automatisch zu TikTok</label>
           <label>Höchstens … automatische Uploads pro Tag <small>(Browser bis 10, offizielle API bis 5)</small>
             <input id="s-tt-max" type="number" min="1" max="10">
@@ -198,7 +199,7 @@
       <div class="pv-info">
         <h3>So würde es aussehen</h3>
         <div id="pv-plan"></div>
-        <p class="muted small" id="pv-hint">Standbild aus dem Clip mit genau der Aufteilung, die beim Posten genommen wird. Die Einstellung gilt für den ganzen Clip.</p>
+        <p class="muted small" id="pv-hint">Standbild aus dem Clip mit genau der Aufteilung, die beim Posten genommen wird. Die Einstellung gilt für den ganzen Clip. Untertitel siehst du im ganzen Video.</p>
         <p class="muted small" id="pv-vstatus"></p>
         <div class="pv-actions">
           <button id="pv-play">▶ Ganzes Video ansehen</button>

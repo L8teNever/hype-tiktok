@@ -35,6 +35,7 @@ async function boot() {
   $("lock").classList.add("hidden");
   $("app").classList.remove("hidden");
   await Promise.all([refresh(), refreshClaude()]);
+  route();
   setInterval(refresh, 5000);
   setInterval(refreshClaude, 60000);
 }
@@ -58,8 +59,10 @@ async function refreshClaude() {
   renderWarn();
 }
 
-$("claude-btn").onclick = () => openLogin();
-$("login-close").onclick = () => { clearInterval(state.loginTimer); $("login").classList.add("hidden"); };
+$("claude-btn").onclick = () => go("#/claude");
+$("login-close").onclick = () => leave();
+
+function hideLogin() { clearInterval(state.loginTimer); $("login").classList.add("hidden"); }
 
 async function openLogin() {
   $("login").classList.remove("hidden");
@@ -87,7 +90,7 @@ function watchLogin() {
     if (!st.active || !st.running) {
       clearInterval(state.loginTimer);
       await refreshClaude();
-      if (state.claude.loggedIn) { $("login").classList.add("hidden"); refresh(); }
+      if (state.claude.loggedIn) { leave(); refresh(); }
       else if (st.active) $("login-err").textContent = "Anmeldung nicht geklappt – siehe Terminal-Ausgabe. Nochmal versuchen?";
     }
   }, 1500);
@@ -116,7 +119,7 @@ $("token-form").onsubmit = async (e) => {
     await api("/auth/token", { method: "POST", body: { token: $("token").value } });
     $("token").value = "";
     await refreshClaude();
-    if (state.claude.loggedIn) $("login").classList.add("hidden");
+    if (state.claude.loggedIn) leave();
   } catch (err) { $("login-err").textContent = err.message; }
 };
 
@@ -169,7 +172,7 @@ function renderHits() {
   $("hit-count").textContent = hits.length ? String(hits.length) : "";
   $("hits-empty").classList.toggle("hidden", hits.length > 0);
   const tt = state.data.tiktok || {};
-  const key = hits.map((h) => h.clip.id + ":" + (h.tiktok ? h.tiktok.status + h.tiktok.detail : "")).join(",") + (tt.connected ? "+" : "-");
+  const key = hits.map((h) => h.clip.id + ":" + (h.auch || 0) + ":" + (h.tiktok ? h.tiktok.status + h.tiktok.detail : "")).join(",") + (tt.connected ? "+" : "-");
   if ($("hits").dataset.key === key) return; // nichts Neues → nicht neu zeichnen (Bilder flackern sonst)
   $("hits").dataset.key = key;
   $("hits").innerHTML = hits.map((h) => {
@@ -185,6 +188,7 @@ function renderHits() {
       <div class="body">
         <h3><a href="${esc(url)}" target="_blank" rel="noopener">${esc(c.title)}</a></h3>
         <div class="meta">${c.game ? esc(c.game) + " · " : ""}${ago(c.created_at)}${c.creator_name ? " · geclippt von " + esc(c.creator_name) : ""}</div>
+        ${h.auch ? `<div class="meta" title="Dieselbe Szene wurde mehrfach geclippt – daraus wird nur dieses eine TikTok">👥 ${h.auch === 1 ? "1 weiterer Clip" : esc(h.auch) + " weitere Clips"} von derselben Szene (übersprungen)</div>` : ""}
         <div class="why">${esc(v2.grund)}${v2.gesehen ? ` <span class="seen" title="Das hat Sonnet vom Clip gesehen">👁 ${esc(v2.gesehen)}</span>` : ""}</div>
         ${v2.tiktok_idee ? `<div class="idea">💡 ${esc(v2.tiktok_idee)}</div>` : ""}
         ${cutLine(v2.schnitt)}
@@ -232,6 +236,7 @@ const VSTATUS = { wartet: "wartet …", laedt: "wird geladen …", schneidet: "w
 function stopVideo() {
   clearTimeout(pvTimer);
   const v = $("pv-video");
+  v.onwaiting = v.onplaying = v.onvolumechange = v.onerror = null;
   v.pause();
   v.removeAttribute("src");
   v.load();
@@ -243,13 +248,21 @@ function showVideo(id) {
   $("pv-img").classList.add("hidden");
   $("pv-load").classList.add("hidden");
   const v = $("pv-video");
+  v.muted = false;
   v.src = `/api/hits/${encodeURIComponent(id)}/preview.mp4?t=${Date.now()}`;
   v.classList.remove("hidden");
   document.querySelector("#pv .phone").classList.add("playing");
-  v.play().catch(() => {});
+  const ok = "Genau dieses Video würde gepostet (Schnitt, Hochformat, Text, Ton).";
+  const st = $("pv-vstatus");
+  st.textContent = "Video lädt …";
+  v.onwaiting = () => { if (!v.paused) st.textContent = "Video lädt …"; };
+  v.onplaying = () => { st.textContent = v.muted ? ok + " Ton ist aus – unten im Video auf 🔊 klicken." : ok; };
+  v.onvolumechange = () => { if (!v.paused && !v.error) v.onplaying(); };
+  v.onerror = () => { if (v.getAttribute("src")) st.textContent = "Video konnte nicht geladen werden – Vorschau schließen und neu öffnen."; };
+  // Browser blockiert Autoplay mit Ton (z. B. Chrome am PC) → stumm starten statt stehen bleiben
+  v.play().catch(() => { v.muted = true; v.play().catch(() => { if (!v.error) st.textContent = ok + " Zum Abspielen auf ▶ im Video klicken."; }); });
   $("pv-play").classList.add("hidden");
   $("pv-hint").classList.add("hidden");
-  $("pv-vstatus").textContent = "Genau dieses Video würde gepostet (Schnitt, Hochformat, Text, Ton).";
 }
 
 async function pollVideo(id, start) {
@@ -311,7 +324,7 @@ function openPreview(id) {
   $("pv-img").classList.add("hidden");
   $("pv-img").onload = () => { $("pv-load").classList.add("hidden"); $("pv-img").classList.remove("hidden"); };
   $("pv-img").onerror = () => { $("pv-load").textContent = "Keine Vorschau möglich (kein Bild vom Clip)."; };
-  $("pv-img").src = `/api/hits/${encodeURIComponent(id)}/preview?t=${Date.now()}`;
+  loadPreviewImg(id, b);
   $("pv-user").textContent = "@" + (web.user || "dein-clip-konto");
   const p = h.post || {};
   $("pv-text").textContent = web.connected
@@ -320,9 +333,27 @@ function openPreview(id) {
   $("pv-plan").innerHTML = `<b>${esc(bildName(b))}</b>${b && b.plan ? "<br>" + esc(b.plan) : ""}${b && b.text ? `<br>Text im Video: „${esc(b.text.replace(/\n/g, " "))}“` : ""}`;
   $("pv").classList.remove("hidden");
 }
-$("pv-close").onclick = closePreview;
-$("pv").onclick = (e) => { if (e.target.id === "pv") closePreview(); };
-document.addEventListener("keydown", (e) => { if (e.key === "Escape" && pvId) closePreview(); });
+// Vorschaubild per fetch: Kopfzeile X-Ausschnitt sagt, ob auf dem Standbild nur der sichtbare Teil (Rest schwarz) gezeigt wird
+async function loadPreviewImg(id, b) {
+  const img = $("pv-img");
+  if (img.src.startsWith("blob:")) URL.revokeObjectURL(img.src);
+  try {
+    const r = await fetch(`/api/hits/${encodeURIComponent(id)}/preview?t=${Date.now()}`);
+    if (r.status === 401) { showLock(); return; }
+    if (!r.ok) throw new Error(r.statusText);
+    const blob = await r.blob();
+    if (pvId !== id) return;
+    if (r.headers.get("X-Ausschnitt") === "1") {
+      $("pv-plan").innerHTML = `<b>Nur der sichtbare Teil, groß</b><br>Solange das Bild sonst fast nur schwarz ist, wird nur der Bereich mit Inhalt (z. B. die Facecam) groß gezeigt.${b && b.text ? `<br>Text im Video: „${esc(b.text.replace(/\n/g, " "))}“` : ""}`;
+    }
+    img.src = URL.createObjectURL(blob);
+  } catch {
+    if (pvId === id) $("pv-load").textContent = "Keine Vorschau möglich (kein Bild vom Clip).";
+  }
+}
+$("pv-close").onclick = () => leave();
+$("pv").onclick = (e) => { if (e.target.id === "pv") leave(); };
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && (pvId || !$("login").classList.contains("hidden"))) leave(); });
 
 function ttLine(h) {
   const j = h.tiktok;
@@ -336,14 +367,14 @@ function ttButton(h) {
   const j = h.tiktok;
   if (j && ["wartet", "laedt", "schneidet", "hochladen"].includes(j.status)) return "";
   const label = j ? (j.status === "fehler" ? "↻ Nochmal" : "⬆ Erneut posten") : "⬆ Zu TikTok";
-  return `<button class="tt-go" data-tt="${esc(h.clip.id)}" title="Zu TikTok hochladen">${label}</button>`;
+  return `<button class="tt-go" data-tt="${esc(h.clip.id)}" title="${(state.data.settings || {}).tiktok_privat ? "Zu TikTok posten (Nur ich)" : "Öffentlich auf TikTok posten"}">${label}</button>`;
 }
 
 $("hits").onclick = async (e) => {
   const btn = e.target.closest("[data-pv],[data-tt],[data-del]");
   if (!btn) return;
   const d = btn.dataset;
-  if (d.pv) return openPreview(d.pv);
+  if (d.pv) return go("#/vorschau/" + encodeURIComponent(d.pv));
   if (d.tt) {
     btn.disabled = true;
     try { await api(`/hits/${encodeURIComponent(d.tt)}/tiktok`, { method: "POST" }); }
@@ -386,7 +417,8 @@ function renderTikTok() {
     : tt.connected ? "Videos landen als Entwurf in deinem TikTok-Postfach – posten musst du in der App." : "";
   if (document.activeElement !== $("s-tt-max")) $("s-tt-max").value = s.tiktok_max_day || 3;
   $("s-tt-auto").checked = !!s.tiktok_auto;
-  $("s-tt-privat").checked = s.tiktok_privat !== false;
+  $("s-tt-privat").checked = s.tiktok_privat === true;
+  $("s-tt-ut").checked = s.untertitel !== false;
 }
 
 $("ttw-connect").onclick = async () => {
@@ -468,7 +500,7 @@ $("tt-logout").onclick = async () => {
 (function tiktokReturn() {
   const msg = new URLSearchParams(location.search).get("tiktok");
   if (msg === null) return;
-  history.replaceState(null, "", "/");
+  history.replaceState(null, "", "/#/einstellungen");
   if (msg === "ok") alert("TikTok ist verbunden ✓");
   else alert("TikTok: " + msg);
 })();
@@ -481,7 +513,7 @@ function modelLabel(i, fallback) {
 
 function verdictCell(v, label, skipped) {
   const cap = `<small>${esc(label)}</small>`;
-  if (!v) return `<span class="v skip" title="${skipped ? "nicht geprüft – Vorfilter sagte Nein" : ""}">·${cap}</span>`;
+  if (!v) return `<span class="v skip" title="${esc(skipped || "")}">·${cap}</span>`;
   return `<span class="v ${v.interessant ? "yes" : "no"}" title="${esc(v.grund)}">${v.interessant ? "✓" : "✗"}${cap}</span>`;
 }
 
@@ -497,10 +529,11 @@ function renderRecent() {
   const m1 = modelLabel(0, "haiku"), m2 = modelLabel(1, "sonnet");
   $("recent").innerHTML = list.length ? list.map((e) => {
     const c = e.clip, last = e.stage2 || e.stage1 || {};
+    const grund = e.doppelt_von ? `Doppelt – gleiche Szene wie der Treffer „${e.doppelt_von.title}“` : last.grund;
     return `<div class="item">
-      ${verdictCell(e.stage1, m1)}${verdictCell(e.stage2, m2, true)}
+      ${verdictCell(e.stage1, m1)}${verdictCell(e.stage2, m2, e.doppelt_von ? "nicht geprüft – gleiche Szene wie ein Treffer" : "nicht geprüft – Vorfilter sagte Nein")}
       <div><a href="${esc(safeUrl(c.url))}" target="_blank" rel="noopener">${esc(c.title)}</a>
-        <div class="reason">${esc(c.broadcaster_name)} · ${fmtViews(c.view_count)} Views · ${esc(last.grund)}</div></div>
+        <div class="reason">${esc(c.broadcaster_name)} · ${fmtViews(c.view_count)} Views · ${esc(grund)}</div></div>
       <span class="when">${e.tiktok && TT_LABEL[e.tiktok.status] ? `<span class="chip">${esc(TT_LABEL[e.tiktok.status])}</span>` : ""}${ago(e.checked_at)}</span>
     </div>`;
   }).join("") : `<p class="muted">Noch nichts bewertet.</p>`;
@@ -520,13 +553,14 @@ function fillSettings() {
 }
 $("settings").oninput = () => { state.settingsDirty = true; };
 // TikTok-Einstellungen speichern sofort
-["s-tt-auto", "s-tt-max", "s-tt-privat"].forEach((id) => {
+["s-tt-auto", "s-tt-max", "s-tt-privat", "s-tt-ut"].forEach((id) => {
   $(id).onchange = async () => {
     try {
       state.data = await api("/settings", { method: "PUT", body: {
         tiktok_auto: $("s-tt-auto").checked,
         tiktok_max_day: Math.min(10, Math.max(1, Number($("s-tt-max").value) || 3)),
         tiktok_privat: $("s-tt-privat").checked,
+        untertitel: $("s-tt-ut").checked,
       } });
       $("tt-msg").textContent = "Gespeichert ✓";
       setTimeout(() => ($("tt-msg").textContent = ""), 2500);
@@ -556,12 +590,58 @@ $("settings").onsubmit = async (e) => {
 
 $("poll").onclick = async () => { await api("/poll", { method: "POST" }).catch(() => {}); setTimeout(refresh, 600); };
 
-// ---------- Tabs ----------
+// ---------- Tabs & Adresse ----------
+// Jede Seite und jedes Popup hat eine eigene Adresse (#/treffer, #/verlauf, #/einstellungen,
+// #/vorschau/<id>, #/claude) – Link teilen/neu laden öffnet dasselbe, Zurück schließt Popups.
+const TABS = { treffer: "hits", verlauf: "recent", einstellungen: "settings" };
+const TAB_SLUG = Object.fromEntries(Object.entries(TABS).map(([k, v]) => [v, k]));
+state.tab = "hits";
+
+function setTab(tab) {
+  state.tab = tab;
+  document.querySelectorAll(".tabs button").forEach((x) => x.classList.toggle("active", x.dataset.tab === tab));
+  document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("hidden", t.id !== "tab-" + tab));
+}
+
+// Neue Adresse merken (eigener Verlaufseintrag) und anwenden
+function go(hash) {
+  if (location.hash !== hash) history.pushState({ app: 1 }, "", hash);
+  route();
+}
+
+// Popup schließen: zurück, wenn wir den Eintrag selbst angelegt haben, sonst Adresse auf die Seite setzen
+function leave() {
+  if (history.state && history.state.app) return history.back();
+  history.replaceState(null, "", "#/" + TAB_SLUG[state.tab]);
+  route();
+}
+
+function route() {
+  if ($("app").classList.contains("hidden")) return;
+  const [, page = "", arg = ""] = location.hash.split("/");
+  let id = "";
+  try { id = decodeURIComponent(arg); } catch {}
+  if (TABS[page]) setTab(TABS[page]);
+  // Vorschau
+  if (page === "vorschau" && id) {
+    if (!state.data) return; // kommt nach dem ersten Laden nochmal
+    if (!(state.data.hits || []).some((x) => x.clip.id === id)) {
+      history.replaceState(null, "", "#/treffer");
+      return route();
+    }
+    if (pvId !== id) openPreview(id);
+  } else if (pvId) closePreview();
+  // Claude-Anmeldung
+  const loginOpen = !$("login").classList.contains("hidden");
+  if (page === "claude") { if (!loginOpen) openLogin(); }
+  else if (loginOpen) hideLogin();
+  // unbekannte/leere Adresse → aktuelle Seite eintragen (ohne neuen Verlaufseintrag)
+  if (!TABS[page] && page !== "vorschau" && page !== "claude") history.replaceState(null, "", "#/" + TAB_SLUG[state.tab]);
+}
+
 document.querySelectorAll(".tabs button").forEach((b) => {
-  b.onclick = () => {
-    document.querySelectorAll(".tabs button").forEach((x) => x.classList.toggle("active", x === b));
-    document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("hidden", t.id !== "tab-" + b.dataset.tab));
-  };
+  b.onclick = () => go("#/" + TAB_SLUG[b.dataset.tab]);
 });
+window.addEventListener("popstate", route);
 
 boot();

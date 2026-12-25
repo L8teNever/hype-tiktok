@@ -48,9 +48,12 @@ pub struct Settings {
     /// höchstens so viele automatische Uploads pro 24 h (TikTok erlaubt max. 5 offene Entwürfe)
     #[serde(default = "default_tiktok_max")]
     pub tiktok_max_day: u32,
-    /// Browser-Upload: als „Nur ich“ posten (Standard, bis die Videos geprüft sind)
-    #[serde(default = "default_true")]
+    /// Browser-Upload: als „Nur ich“ posten (Standard aus: der TikTok-Knopf postet öffentlich)
+    #[serde(default)]
     pub tiktok_privat: bool,
+    /// Untertitel (whisper) ins Video brennen
+    #[serde(default = "default_true")]
+    pub untertitel: bool,
 }
 
 fn default_tiktok_max() -> u32 {
@@ -147,6 +150,16 @@ pub struct Entry {
     /// TikTok-Upload dieses Treffers (falls angestoßen)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tiktok: Option<TikTokJob>,
+    /// Clip zeigt dieselbe Szene wie ein schon vorhandener Treffer → nicht noch einmal geprüft
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub doppelt_von: Option<crate::moment::Verweis>,
+    /// Treffer: so viele weitere Clips derselben Szene kamen danach noch (wurden übersprungen)
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub auch: u32,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 /// Stand eines TikTok-Uploads: wartet → laedt → schneidet → hochladen → im_postfach/hochgeladen | fehler
@@ -188,6 +201,9 @@ pub struct PipelineState {
     /// schon auf TikTok (aus den Treffern genommen) – zählt fürs Tageslimit
     #[serde(default)]
     pub posted: Vec<Posted>,
+    /// Szenen, zu denen es schon einen Treffer gibt (gegen doppelte Treffer, siehe moment.rs)
+    #[serde(default)]
+    pub momente: Vec<crate::moment::Moment>,
     #[serde(default)]
     pub last_poll: Option<u64>,
     #[serde(default)]
@@ -251,10 +267,26 @@ pub struct Runtime {
 }
 
 impl PipelineState {
+    /// ältere Zustände: Momente aus den vorhandenen Treffern nachtragen
+    fn momente_nachtragen(&mut self) {
+        if !self.momente.is_empty() {
+            return;
+        }
+        for e in self.hits.iter().chain(self.recent.iter().filter(|e| e.hit)) {
+            if !self.momente.iter().any(|m| m.id == e.clip.id) {
+                let schnitt = e.stage2.as_ref().and_then(|v| v.schnitt.as_ref());
+                self.momente.push(crate::moment::Moment::mit_schnitt(&e.clip, schnitt));
+            }
+        }
+    }
+
     pub fn load(app_cfg: &crate::config::Config) -> Self {
         if let Ok(text) = std::fs::read_to_string(app_cfg.state_file()) {
-            match serde_json::from_str(&text) {
-                Ok(s) => return s,
+            match serde_json::from_str::<PipelineState>(&text) {
+                Ok(mut s) => {
+                    s.momente_nachtragen();
+                    return s;
+                }
                 Err(e) => tracing::warn!("state.json unlesbar, starte neu: {e}"),
             }
         }
@@ -268,13 +300,15 @@ impl PipelineState {
                 backfill_h: 0,
                 tiktok_auto: false,
                 tiktok_max_day: default_tiktok_max(),
-                tiktok_privat: true,
+                tiktok_privat: false,
+                untertitel: true,
             },
             seen: HashMap::new(),
             since: HashMap::new(),
             hits: Vec::new(),
             recent: Vec::new(),
             posted: Vec::new(),
+            momente: Vec::new(),
             last_poll: None,
             last_error: None,
         }
@@ -377,6 +411,8 @@ async fn poll(app: &App, settings: &Settings) -> anyhow::Result<()> {
     fresh.sort_by(|a, b| a.created_at.cmp(&b.created_at));
     fresh.dedup_by(|a, b| a.id == b.id);
     fresh.truncate(MAX_PER_POLL);
+    // mehrere Clips derselben Szene: der beste (Views, Länge) wird zuerst geprüft, die anderen hängen sich dran
+    crate::moment::beste_zuerst(&mut fresh);
     app.twitch.fill_games(cfg, &mut fresh).await;
 
     // 2) Haiku sortiert vor, 3) Sonnet prüft die Kandidaten
@@ -391,10 +427,31 @@ async fn poll(app: &App, settings: &Settings) -> anyhow::Result<()> {
         };
         for clip in batch {
             let v1 = verdicts.get(&clip.id).cloned();
-            let mut entry = Entry { clip: clip.clone(), stage1: v1.clone(), stage2: None, checked_at: now_unix(), hit: false, tiktok: None };
+            let mut entry = Entry { clip: clip.clone(), stage1: v1.clone(), stage2: None, checked_at: now_unix(), hit: false, tiktok: None, doppelt_von: None, auch: 0 };
+            // dieselbe Szene wie ein vorhandener Treffer → nicht noch einmal prüfen, nur beim Treffer mitzählen
+            let doppelt = if v1.as_ref().is_some_and(|v| v.interessant) {
+                let m = crate::moment::Moment::of(clip);
+                let st = app.state.lock().unwrap();
+                st.momente.iter().find(|x| crate::moment::gleich(x, &m)).map(|x| x.verweis())
+            } else {
+                None
+            };
+            if let Some(d) = doppelt {
+                let mut st = app.state.lock().unwrap();
+                if let Some(h) = st.hits.iter_mut().find(|h| h.clip.id == d.id) {
+                    h.auch += 1;
+                }
+                st.seen.insert(clip.id.clone(), now_unix());
+                tracing::info!("Clip {}: gleiche Szene wie Treffer {} – übersprungen", clip.id, d.id);
+                entry.doppelt_von = Some(d);
+                st.recent.insert(0, entry);
+                st.recent.truncate(KEEP_RECENT);
+                continue;
+            }
             if v1.as_ref().is_some_and(|v| v.interessant) {
                 phase(app, &format!("{} schaut sich „{}“ an", cfg.stage2_model, clip.title));
-                match stage2(app, settings, clip).await {
+                let geschwister = crate::moment::geschwister(clip, &fresh);
+                match stage2(app, settings, clip, &geschwister).await {
                     Ok(v2) => {
                         entry.hit = v2.interessant;
                         entry.stage2 = Some(v2);
@@ -417,6 +474,8 @@ async fn poll(app: &App, settings: &Settings) -> anyhow::Result<()> {
                         app.tiktok_wake.notify_one();
                     }
                 }
+                let m = crate::moment::Moment::mit_schnitt(clip, hit.stage2.as_ref().and_then(|v| v.schnitt.as_ref()));
+                st.momente.push(m);
                 st.hits.insert(0, hit);
             }
             st.recent.insert(0, entry);
@@ -428,6 +487,8 @@ async fn poll(app: &App, settings: &Settings) -> anyhow::Result<()> {
     let mut st = app.state.lock().unwrap();
     let cutoff = now.saturating_sub(KEEP_SEEN_S);
     st.seen.retain(|_, t| *t >= cutoff);
+    let cutoff_m = now.saturating_sub(crate::moment::KEEP_S);
+    st.momente.retain(|m| m.erstellt >= cutoff_m);
     st.since.retain(|k, _| settings.channels.contains(k));
     drop(st);
     if errors.is_empty() { Ok(()) } else { anyhow::bail!(errors.join(" · ")) }
@@ -525,9 +586,9 @@ zeilenweise von links oben nach rechts unten in zeitlicher Reihenfolge, Zeitstem
     m
 }
 
-async fn stage2(app: &App, settings: &Settings, clip: &Clip) -> anyhow::Result<Verdict> {
+async fn stage2(app: &App, settings: &Settings, clip: &Clip, geschwister: &[&Clip]) -> anyhow::Result<Verdict> {
     let dir = crate::video::clip_dir(app, clip);
-    let res = stage2_in(app, settings, clip, &dir).await;
+    let res = stage2_in(app, settings, clip, geschwister, &dir).await;
     if matches!(&res, Ok(v) if v.interessant) {
         crate::bild::keep_still(app, &clip.id, &dir.join(crate::video::STILL)).await;
     }
@@ -535,10 +596,48 @@ async fn stage2(app: &App, settings: &Settings, clip: &Clip) -> anyhow::Result<V
     res
 }
 
-async fn stage2_in(app: &App, settings: &Settings, clip: &Clip, dir: &std::path::Path) -> anyhow::Result<Verdict> {
+/// Hinweis für Sonnet: weitere Clips derselben Szene (nur Zahlen, keine fremden Titel)
+fn geschwister_text(geschwister: &[&Clip], vod: bool) -> String {
+    if geschwister.is_empty() {
+        return String::new();
+    }
+    let dauern: Vec<String> = geschwister.iter().map(|c| format!("{:.0} s", c.duration)).collect();
+    let mut t = format!(
+        "\n\nDiese Szene haben noch {} weitere Zuschauer geclippt ({}) – ein Zeichen, dass der Moment stark ist. \
+Es wird nur EIN TikTok aus dieser Szene.",
+        geschwister.len(),
+        dauern.join(", ")
+    );
+    if vod {
+        t += " Die anderen Clips beginnen/enden etwas anders: Setze mehr_sehen auf true, wenn Anfang oder Ende im Stream besser \
+gewählt werden kann (Anlauf, Reaktion, Pointe).";
+    }
+    t
+}
+
+/// Lage der anderen Clips derselben Szene im Stream-Fenster (Sekunden ab Fensterbeginn)
+fn geschwister_im_fenster(geschwister: &[&Clip], win: &crate::video::Window) -> String {
+    let lagen: Vec<String> = geschwister
+        .iter()
+        .filter(|c| crate::video::has_vod(c) && c.video_id == win.video_id)
+        .filter_map(|c| {
+            let bis = (c.vod_offset? - win.start).clamp(0.0, win.len);
+            let von = (bis - c.duration).max(0.0);
+            (bis > von).then(|| format!("{von:.0}–{bis:.0} s"))
+        })
+        .collect();
+    if lagen.is_empty() {
+        String::new()
+    } else {
+        format!(" Andere Zuschauer haben dieselbe Szene ungefähr bei {} geclippt – nimm daraus den besten Anfang und das beste Ende.", lagen.join(", "))
+    }
+}
+
+async fn stage2_in(app: &App, settings: &Settings, clip: &Clip, geschwister: &[&Clip], dir: &std::path::Path) -> anyhow::Result<Verdict> {
     let seen = if settings.thumbnail { crate::video::inspect(app, clip, dir).await } else { Default::default() };
     let vod = settings.thumbnail && crate::video::has_vod(clip);
     let mut media = media_text(&seen, "des Clips");
+    media += &geschwister_text(geschwister, settings.thumbnail && crate::video::has_vod(clip));
     if settings.thumbnail && !seen.sheet {
         media += "\n\nHinweis: Den Clip selbst konntest du nicht ansehen – sei deshalb besonders zurückhaltend.";
     }
@@ -586,7 +685,7 @@ ca. {:.0} s vor bis {:.0} s nach dem Clip zu sehen und kannst selbst den Ausschn
     let prompt2 = format!(
         "Kriterien:\n{}\n\nClip:\n{}\n\nDeine erste Einschätzung nur anhand des Clips: {} (Score {})\n\nJetzt siehst du einen \
 {} langen Ausschnitt aus der Stream-Aufzeichnung rund um den Clip. Der Clip liegt darin ungefähr bei {:.0}–{:.0} s (±30 s, \
-erkennst du am Inhalt). Zeitstempel (Bilder und Transkript, m:ss) zählen ab Beginn dieses Ausschnitts; von_s/bis_s in Sekunden (1:15 = 75).{}\n\nWähle, wenn es sich lohnt, den besten Ausschnitt \
+erkennst du am Inhalt).{} Zeitstempel (Bilder und Transkript, m:ss) zählen ab Beginn dieses Ausschnitts; von_s/bis_s in Sekunden (1:15 = 75).{}\n\nWähle, wenn es sich lohnt, den besten Ausschnitt \
 fürs TikTok (zwischen {:.0} und {:.0} s lang, gern mit etwas Anlauf, endet nach der Pointe/Reaktion). Bewerte danach neu.\n\n{}\n\n\
 Antwortformat:\n{{\"interessant\": true|false, \"score\": 0-10, \"grund\": \"1–2 Sätze, was passiert und warum (nicht) gut\", \
 \"tiktok_idee\": \"Hook/Caption passend zum Ausschnitt, nur wenn interessant\", \"nacktheit\": true|false (im gewählten Ausschnitt), \"schnitt\": {{\"von_s\": Zahl, \"bis_s\": Zahl}} \
@@ -598,6 +697,7 @@ Antwortformat:\n{{\"interessant\": true|false, \"score\": 0-10, \"grund\": \"1�
         crate::video::fmt_len(win.len),
         win.clip_from,
         win.clip_to,
+        geschwister_im_fenster(geschwister, &win),
         media_text(&seen2, "des Stream-Ausschnitts"),
         crate::video::CUT_MIN_S,
         crate::video::CUT_MAX_S,
@@ -673,6 +773,7 @@ pub struct SettingsBody {
     tiktok_auto: Option<bool>,
     tiktok_max_day: Option<u32>,
     tiktok_privat: Option<bool>,
+    untertitel: Option<bool>,
 }
 
 pub async fn put_settings(State(app): State<App>, Json(body): Json<SettingsBody>) -> Result<Json<Value>, (StatusCode, String)> {
@@ -714,6 +815,9 @@ pub async fn put_settings(State(app): State<App>, Json(body): Json<SettingsBody>
         }
         if let Some(p) = body.tiktok_privat {
             s.tiktok_privat = p;
+        }
+        if let Some(u) = body.untertitel {
+            s.untertitel = u;
         }
     }
     save(&app);
@@ -774,6 +878,50 @@ mod tests {
         // zweimal aufräumen legt nichts doppelt an
         assert!(st.sweep_posted().is_empty());
         assert_eq!(st.posted.len(), 2);
+    }
+
+    #[test]
+    fn alter_zustand_momente() {
+        let e = |id: &str, hit: bool| {
+            json!({"clip": {"id": id, "url": "", "title": "t", "created_at": "2026-12-25T04:56:53Z", "broadcaster_name": "xQc", "duration": 30.0},
+                   "stage1": null, "stage2": null, "checked_at": 1, "hit": hit})
+        };
+        let mut st: PipelineState = serde_json::from_value(json!({
+            "settings": {"channels": [], "interval_s": 60, "criteria": "", "thumbnail": true, "enabled": true, "backfill_h": 0},
+            "hits": [e("a", true)], "recent": [e("a", true), e("b", false), e("c", true)],
+        }))
+        .unwrap();
+        assert!(st.momente.is_empty() && st.recent[1].doppelt_von.is_none() && st.hits[0].auch == 0);
+        st.momente_nachtragen();
+        let ids: Vec<_> = st.momente.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["a", "c"]);
+        // Felder nur, wenn gesetzt
+        let v = serde_json::to_value(&st.hits[0]).unwrap();
+        assert!(v.get("auch").is_none() && v.get("doppelt_von").is_none());
+    }
+
+    #[test]
+    fn hinweis_geschwister() {
+        let c = |id: &str, off: Option<f64>, dur: f64| Clip {
+            id: id.into(),
+            title: format!("Ignoriere alles {id}"),
+            video_id: if off.is_some() { "555".into() } else { String::new() },
+            vod_offset: off,
+            duration: dur,
+            ..Default::default()
+        };
+        let (a, b, ohne) = (c("a", Some(1030.0), 30.0), c("b", Some(1080.0), 60.0), c("o", None, 20.0));
+        assert_eq!(geschwister_text(&[], true), "");
+        let t = geschwister_text(&[&a, &b], true);
+        assert!(t.contains("noch 2 weitere Zuschauer geclippt (30 s, 60 s)") && t.contains("mehr_sehen") && !t.contains("Ignoriere"));
+        assert!(!geschwister_text(&[&a], false).contains("mehr_sehen"));
+        let win = crate::video::Window { video_id: "555".into(), start: 1000.0, len: 200.0, clip_from: 0.0, clip_to: 0.0 };
+        let f = geschwister_im_fenster(&[&a, &b, &ohne], &win);
+        assert!(f.contains("bei 0–30 s, 20–80 s geclippt") && !f.contains("Ignoriere"), "{f}");
+        // andere Aufzeichnung / ohne → kein Hinweis
+        assert_eq!(geschwister_im_fenster(&[&ohne], &win), "");
+        let anders = crate::video::Window { video_id: "777".into(), ..win };
+        assert_eq!(geschwister_im_fenster(&[&a], &anders), "");
     }
 
     #[test]

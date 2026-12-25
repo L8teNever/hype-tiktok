@@ -464,7 +464,20 @@ pub async fn fetch_and_render(
         download_clip(app, &clip.url, src).await?;
     }
     report("schneidet", "wird ins Hochformat gebracht");
-    render(app, src, out, &clip.broadcaster_name, &bild).await
+    let aus = crate::bild::content_box(app, src).await;
+    let mit_ut = app.state.lock().unwrap().settings.untertitel;
+    let ut = if mit_ut {
+        report("schneidet", "Untertitel werden erstellt");
+        crate::untertitel::erstellen(app, src, out).await
+    } else {
+        None
+    };
+    report("schneidet", "wird ins Hochformat gebracht");
+    let res = render(app, src, out, &clip.broadcaster_name, &bild, aus, ut.as_deref()).await;
+    if let Some(p) = ut {
+        let _ = tokio::fs::remove_file(p).await;
+    }
+    res
 }
 
 pub async fn run_cmd(mut cmd: tokio::process::Command, what: &str, timeout_s: u64) -> anyhow::Result<()> {
@@ -517,12 +530,20 @@ pub async fn download_vod(app: &App, video_id: &str, from: f64, to: f64, dest: &
 }
 
 /// Hochformat 1080×1920 nach Sonnets Bildaufteilung (gleicher Filter wie die Vorschau)
-async fn render(app: &App, src: &FsPath, out: &FsPath, channel: &str, bild: &crate::bild::Bild) -> anyhow::Result<()> {
+async fn render(
+    app: &App,
+    src: &FsPath,
+    out: &FsPath,
+    channel: &str,
+    bild: &crate::bild::Bild,
+    aus: Option<crate::bild::Ausschnitt>,
+    ut: Option<&FsPath>,
+) -> anyhow::Result<()> {
     let files = crate::bild::write_text_files(bild, out).await?;
     let mut cmd = tokio::process::Command::new(&app.cfg.ffmpeg_bin);
     cmd.args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
         .arg(src)
-        .args(["-filter_complex", &crate::bild::filter(bild, channel, crate::bild::font(), &files), "-map", "[v]", "-map", "0:a?"])
+        .args(["-filter_complex", &crate::bild::filter(bild, aus.as_ref(), ut, channel, crate::bild::font(), &files), "-map", "[v]", "-map", "0:a?"])
         .args(["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-r", "30", "-c:a", "aac", "-b:a", "160k", "-ar", "44100"])
         .args(["-movflags", "+faststart", "-t", "180"])
         .arg(out);

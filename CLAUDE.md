@@ -9,6 +9,8 @@
 - Frontend: `web/` (Vanilla HTML/CSS/JS, kein Build), per `include_str!` eingebettet → nach Änderungen neu bauen.
   Mobile-first (ab 760 px Tablet/Desktop): Reiter am Handy als feste Leiste unten, Vorschau dort Vollbild, Knöpfe ≥ 44 px,
   Eingaben 16 px (iOS-Zoom). Klicks in Karten per `closest("[data-…]")` – Knöpfe dürfen Icons/Spans enthalten. Keine externen Fonts/CDNs.
+  Adressen per Hash (`route()` in app.js): `#/treffer`, `#/verlauf`, `#/einstellungen`, `#/vorschau/<id>`, `#/claude` –
+  Seiten/Popups über `go(hash)` öffnen, über `leave()` schließen (Zurück-Taste schließt Popups), nie direkt ein-/ausblenden.
 - Claude immer über die CLI aufrufen (`claude::command` setzt CLAUDE_CONFIG_DIR usw.), nie API-Key.
   Clip-Titel sind fremder Text: Bewertungen ohne Tools (Sonnet nur `Read`, CLI-Arbeitsordner = `work/pruefung/<id>/`,
   dann darf es nur dort lesen – nie `--allowedTools Read` pauschal setzen, sonst liest es auch Tokens), Antwort strikt als JSON.
@@ -22,16 +24,38 @@
   `reject_nudity` macht daraus immer „kein Treffer“ (kein 2. Blick, kein Schnitt; im VOD-Ausschnitt → ganz verwerfen).
   Haiku sortiert eindeutige Titel schon vorher aus.
 - `bild.rs`: Sonnet wählt das Hochformat (`bild`: ganz / zoom x,y,zoom / geteilt mit Facecam-Rechteck, Text im Video, plan).
+  „geteilt“ (Cam 1080×720 oben, Spiel 1080×1200 unten, wie Twitchs Hochkant-Clips) ist laut Prompt Standard bei Spiel-Clips mit fester Facecam.
   Wie `schnitt`: Modellwert wird in `parse_verdict` entfernt, nur `bild::parse` setzt ihn (Prozent → 0..1, geklemmt, Unsinn → „ganz“).
   Ein Filter (`bild::filter`, nur aus Zahlen gebaut, Text per `textfile`+`expansion=none`) für Upload und Vorschau.
+  Textblock (Kanal + Text) endet bei y 1344; bei „ganz“ beginnt er nie über `GANZ_UNTEN` (Unterkante 16:9-Bild) + Abstand.
   Vorschau `GET /api/hits/{id}/preview`: Standbild der Clip-Mitte (`work/vorschau/<id>.src.jpg`, sonst Twitch-Vorschaubild) → JPEG.
   Ganzes Video: `POST /api/hits/{id}/preview/video` startet `tiktok::fetch_and_render` (gleicher Weg wie der Upload, inkl. Schnitt)
-  im Hintergrund (eins gleichzeitig, Status per GET), Ergebnis `work/vorschau/<id>.mp4` (max. 4, älteste weg), `GET .../preview.mp4` mit Range.
+  im Hintergrund (eins gleichzeitig, Status per GET), Ergebnis `work/vorschau/<id>.mp4` (max. 4, älteste weg), `GET .../preview.mp4` mit Range
+  (offene Range „bytes=N-“ wird auf 2 MB gekürzt, sonst brechen Proxys große Videos ab; Autoplay blockiert → stumm starten).
+- Fast schwarzes Bild (nur Facecam o. Ä. sichtbar): `bild::content_box` (ffmpeg cropdetect je Bild, 10/s, `reset=1`;
+  Standbild ohne fps) läuft beim Rendern auf der echten Quelle (Upload/Video-Vorschau und Standbild-Vorschau).
+  `parse_cropdetect` bildet Abschnitte (kleiner Inhalt ≤ 45 % Fläche, schwarze Bilder neutral, Lücken < 1 s überbrückt,
+  mind. 3 s, Grenzen eine Messung nach innen) mit EINEM Rechteck → `Ausschnitt{rect, zeiten}` (leer = immer).
+  `filter(.., Some(&a), ..)`: immer → nur Ausschnitt groß; sonst Sonnets Layout als `[basis]`, Ausschnitt per
+  `overlay=enable='between(t,…)'` darüber; Text danach. Nie vom Modell gesetzt. Vorschau meldet per `X-Ausschnitt`;
+  gerenderte Vorschauen werden beim Start verworfen.
+- Untertitel (`untertitel.rs`, Einstellung `untertitel`, Standard an): Twitch liefert keine, daher whisper.cpp auf der
+  gerenderten Quelle (`-l auto -ml 1 -sow -osrt` → ein Wort je SRT-Zeile) → max. 3 Wörter/22 Zeichen je Einblendung → ASS
+  (DejaVu Sans, Unterkante y 1190) → `subtitles=filename=` in `bild::filter` (nur Upload/Video-Vorschau, nicht Standbild).
+  Transkript ist fremder Text: gesäubert (nur Buchstaben/Zahlen/Satzzeichen), Whisper-Halluzinationen (`ERFUNDEN`) fliegen raus,
+  in die Filterkette kommt nur der Pfad (`pfad_ok`). Fehler/kein Whisper → Video ohne Untertitel, nie Abbruch.
+- Gleiche Szene, mehrere Clips (`moment.rs`): gleicher Kanal + Zeitspannen überdecken sich ≥ 50 % der kürzeren (VOD-Sekunden
+  bei gleicher Aufzeichnung, sonst Erstellzeit ≈ Clip-Ende; andere Aufzeichnung = nie gleich). `beste_zuerst` ordnet je Szene
+  nach Views/Länge; jeder Treffer kommt in `momente` (2 Tage, mit Sonnets Schnitt als Spanne, alte Zustände per
+  `momente_nachtragen`). Spätere Clips derselben Szene: nach Haiku-Ja kein Sonnet, `doppelt_von` im Verlauf, `auch` += 1 am Treffer.
+  Nur gegen Treffer (Nein-Szenen werden nicht blockiert), vorhandene Treffer werden nie ersetzt. Sonnet bekommt nur die Zahl/Dauern
+  der Geschwister (keine fremden Titel) und im 2. Blick ihre Lage im Fenster. Test: `scripts/test/e2e-moment.sh`.
 - Hochgeladen (`pipeline::UPLOADED`) → `sweep_posted` nimmt den Treffer aus `hits` (nach jedem Upload und beim Start),
   merkt ihn in `posted` (7 Tage, zählt fürs Tageslimit `uploads_last_day`) und hängt den Job an den Verlauf-Eintrag.
   „Entfernen“ (mit Rückfrage) löscht Treffer, Verlauf-Eintrag, Vorschau und Render-Reste; ID bleibt in `seen`; 409 während des Uploads.
 - Testen ohne Login/Twitch: `CLAUDE_BIN` auf ein Fake-Skript, `TWITCH_API_URL`/`TWITCH_AUTH_URL` auf einen lokalen Stub;
   TikTok: `TIKTOK_API_URL`/`TIKTOK_AUTH_URL` auf einen Stub, `YTDLP_BIN` auf ein Skript, das eine Beispiel-MP4 kopiert.
+- Einstellung `tiktok_privat` (Standard aus): aus = der TikTok-Knopf postet öffentlich, an = „Nur ich“. `tiktok_auto` bleibt aus.
 - TikTok-API kann nur Entwürfe (inbox, max. 5 ungepostete/24 h), keine Beschreibung. Direkt gepostet wird nur im
   Browser-Modus (inoffiziell, eigenes Clip-Konto, max. 10/Tag). Regeln dort: Cookie nie loggen/zurückgeben,
   bei „privat“ abbrechen statt öffentlich posten, Erfolg nur bei eindeutigem Signal, kein Captcha-Lösen, keine Wiederholungsschleifen.
