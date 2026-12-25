@@ -109,7 +109,7 @@ hier nicht ändern. Entscheide nur posten ja/nein."
         format!(
             "Ist nur das Hochformat schlecht (z. B. Facecam falsch getroffen, Wichtiges abgeschnitten, falsches Layout), setze \
 posten=false und gib \"bild\" mit besseren Werten an – dann wird einmal neu gerendert und du siehst es nochmal. \
-Lass \"bild\" weg, wenn der Clip an sich nicht gut genug ist.\n\n{}\n\nFormat: {}",
+Zeiten bei \"wechsel\" = Sekunden im fertigen Video (Zeitstempel der tafel.jpg). Lass \"bild\" weg, wenn der Clip an sich nicht gut genug ist.\n\n{}\n\nFormat: {}",
             crate::bild::PROMPT,
             crate::bild::FORMAT
         )

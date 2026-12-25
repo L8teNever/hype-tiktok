@@ -35,6 +35,12 @@
   (nur Buchstaben/Ziffern/harmlose Zeichen, ≤ `HOOK_MAX`) → `untertitel::ass` (Stil H, schwarz auf weißem Kasten, erste `HOOK_S` s,
   Lage per `\pos`: geteilt auf der Naht y 720, sonst y 360). Die ASS-Datei (Untertitel + Hook) schreibt erst `tiktok::render`, also
   auch ohne PC-Helfer; Opus-Vorschlag ohne Hook behält den alten.
+  Layout „cam“ = nur Facecam groß (`aus_filter` aufs cam-Rechteck). Wechsel im Video: `bild.wechsel[{ab_s, layout, x, y, zoom}]`
+  (max. `WECHSEL_MAX` = 2, je Abschnitt ≥ `WECHSEL_MIN_S`, nie während des Hooks; Prüfung in `parse`/`wechsel_ordnen`, Kaputtes fällt weg)
+  → `mit_wechseln`: jedes Layout ein Zweig mit eigenem Label-Suffix, spätere per `overlay=enable='gte(t,…)'` darüber. Zeiten gelten
+  für die gerenderte Quelle: 2. Blick mit Schnitt → `wechsel_verschieben(start − Fenster)`, sonst/ohne neue Antwort → nur Start-Layout;
+  Schnitt gewollt, aber Clip geladen (`Quelle.zeiten_ok`) → nur Start-Layout. Standbild-Vorschau nimmt `bild.bei(Clip-Mitte)`.
+  Test: `WECHSEL=1 scripts/test/e2e-untertitel.sh`.
   „geteilt“ (Cam 1080×720 oben, Spiel 1080×1200 unten, wie Twitchs Hochkant-Clips) ist laut Prompt Standard bei Spiel-Clips mit fester Facecam.
   Wie `schnitt`: Modellwert wird in `parse_verdict` entfernt, nur `bild::parse` setzt ihn (Prozent → 0..1, geklemmt, Unsinn → „ganz“).
   Ein Filter (`bild::filter`, nur aus Zahlen gebaut) für Upload und Vorschau.

@@ -44,7 +44,24 @@ pub enum Layout {
     Zoom,
     /// Facecam oben, Spiel-Ausschnitt unten
     Geteilt,
+    /// nur die Facecam groß (z. B. am Anfang, bevor im Spiel etwas passiert)
+    Cam,
 }
+
+/// späterer Layout-Wechsel im Video (ab `ab_s` Sekunden der gerenderten Quelle; nur über `parse` gesetzt)
+#[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq)]
+pub struct Wechsel {
+    pub ab_s: f64,
+    pub layout: Layout,
+    pub x: f64,
+    pub y: f64,
+    pub zoom: f64,
+}
+
+/// höchstens so viele Wechsel (jeder Abschnitt wird über die ganze Länge gerechnet → CPU)
+pub const WECHSEL_MAX: usize = 2;
+/// Mindestlänge je Abschnitt (auch: erster Wechsel nie während des Hooks)
+pub const WECHSEL_MIN_S: f64 = 4.0;
 
 #[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq)]
 pub struct Rect {
@@ -73,17 +90,65 @@ pub struct Bild {
     /// Hook-Text, der am Anfang oben im Video steht (Modelltext, nur über `hook_saeubern`)
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub hook: String,
+    /// Layout-Wechsel später im Video (oben = Anfang); Zeiten relativ zur gerenderten Quelle
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wechsel: Vec<Wechsel>,
 }
 
 impl Default for Bild {
     fn default() -> Self {
-        Bild { layout: Layout::Ganz, x: 0.5, y: 0.5, zoom: 1.0, cam: None, plan: String::new(), untertitel_im_bild: false, hook: String::new() }
+        Bild { layout: Layout::Ganz, x: 0.5, y: 0.5, zoom: 1.0, cam: None, plan: String::new(), untertitel_im_bild: false, hook: String::new(), wechsel: Vec::new() }
     }
+}
+
+impl Bild {
+    /// dieses Bild ohne Wechsel, mit Layout/Ausschnitt des Wechsels `w`
+    fn mit(&self, w: &Wechsel) -> Bild {
+        Bild { layout: w.layout, x: w.x, y: w.y, zoom: w.zoom, wechsel: Vec::new(), ..self.clone() }
+    }
+
+    /// Bild mit dem Layout, das zur Zeit `t` gilt (ohne Wechsel) – für Standbilder
+    pub fn bei(&self, t: f64) -> Bild {
+        match self.wechsel.iter().rev().find(|w| t >= w.ab_s) {
+            Some(w) => self.mit(w),
+            None => Bild { wechsel: Vec::new(), ..self.clone() },
+        }
+    }
+
+    /// Zeiten der Wechsel verschieben (Quelle beginnt später/früher); was davor liegt, fällt weg
+    pub fn wechsel_verschieben(&mut self, um: f64) {
+        for w in &mut self.wechsel {
+            w.ab_s -= um;
+        }
+        // was jetzt (fast) am Anfang liegt, wird das Start-Layout
+        if let Some(w) = self.wechsel.iter().rev().find(|w| w.ab_s < WECHSEL_MIN_S).copied() {
+            (self.layout, self.x, self.y, self.zoom) = (w.layout, w.x, w.y, w.zoom);
+        }
+        let alt = std::mem::take(&mut self.wechsel);
+        self.wechsel = wechsel_ordnen(self.layout, self.x, self.y, self.zoom, alt);
+    }
+}
+
+/// Wechsel sortieren, zu frühe/zu dichte/doppelte entfernen, höchstens `WECHSEL_MAX`
+fn wechsel_ordnen(layout: Layout, x: f64, y: f64, zoom: f64, mut ws: Vec<Wechsel>) -> Vec<Wechsel> {
+    ws.retain(|w| w.ab_s.is_finite());
+    ws.sort_by(|a, b| a.ab_s.total_cmp(&b.ab_s));
+    let mut out: Vec<Wechsel> = Vec::new();
+    let (mut vor_t, mut vor) = (0.0, (layout, x, y, zoom));
+    for w in ws {
+        if w.ab_s < vor_t + WECHSEL_MIN_S || (w.layout, w.x, w.y, w.zoom) == vor || out.len() >= WECHSEL_MAX {
+            continue;
+        }
+        vor_t = w.ab_s;
+        vor = (w.layout, w.x, w.y, w.zoom);
+        out.push(Wechsel { ab_s: (w.ab_s * 10.0).round() / 10.0, ..w });
+    }
+    out
 }
 
 /// Teil fürs Antwortformat (Prompt)
 pub const PROMPT: &str = "Hochformat: Der Clip ist 16:9, TikTok ist 9:16 hochkant. Lege fest, was zu sehen sein soll (\"bild\"). \
-Die Einstellung gilt starr für den GANZEN Clip – zoome nur, wenn das Wichtige auf allen Bildern ungefähr an derselben Stelle ist. \
+Ein Layout gilt, bis es per \"wechsel\" geändert wird – zoome nur, wenn das Wichtige im ganzen Abschnitt ungefähr an derselben Stelle ist. \
 STANDARD bei Spiel-Clips mit fester Facecam ist \"geteilt\" (wie Twitchs eigene Hochkant-Clips: Streamer oben, Gameplay unten); \
 sonst \"ganz\". Koordinaten in Prozent des Bildes (0 = links/oben, 100 = rechts/unten), abzulesen an den Bildern. Layouts: \
 \"ganz\" = ganzes Bild klein in der Mitte, oben/unten unscharfer Rand (sicher, z. B. wenn viel im Bild passiert oder Text/Chat wichtig ist); \
@@ -94,6 +159,12 @@ das Spiel als bildfüllender Streifen um x (wähle x so, dass das Wichtige im Sp
 Nimm es, wenn es eine klar erkennbare, feste Facecam gibt, die auf allen Bildern an derselben Stelle ist; das cam-Rechteck \
 eng um die Facecam (ohne Overlay-Rahmen, Chat oder Spielbild daneben). Nicht bei Vollbild-Kamera (Just Chatting) oder wenn \
 die Facecam nur zeitweise da ist. \
+\"cam\" = nur die Facecam groß (cam-Rechteck wie bei geteilt) – z. B. am Anfang, solange nur der Streamer reagiert \
+und im Spiel noch nichts Wichtiges passiert. \
+\"wechsel\" (optional, meist leer) = das Layout ändert sich später im Video, z. B. erst \"cam\", dann ab 12 s \"geteilt\", \
+weil unten im Spiel etwas passiert: Liste mit ab_s (Sekunden, abzulesen an den Zeitstempeln der Bilder) und layout (+ x/y/zoom wie oben), \
+höchstens 2, je Abschnitt mind. 4 s, nie in den ersten 4 s. Nur nutzen, wenn ein Layout allein für den ganzen Clip klar schlechter wäre; \
+im Zweifel lieber etwas früher wechseln (zu spät verpasst die Szene). Oben im \"bild\" steht das Layout vom Anfang. \
 \"untertitel_im_bild\" = true, wenn der Streamer schon eigene Untertitel/Live-Captions ins Bild eingeblendet hat \
 (gesprochener Text als Schrift, meist unten) – dann blenden wir keine zweiten ein; sonst false. \
 \"hook\" = kurzer Text, der in den ersten Sekunden groß oben im Video steht und zum Weiterschauen bringt \
@@ -101,8 +172,8 @@ die Facecam nur zeitweise da ist. \
 \"Er hat es nicht kommen sehen\"). Neugierig machen, nicht die Pointe verraten, keine Hashtags, keine Emojis, kein reiner Clip-Titel. \
 \"plan\" = 1 Satz, was man sieht und warum so.";
 
-pub const FORMAT: &str = "\"bild\": {\"layout\": \"ganz\"|\"zoom\"|\"geteilt\", \"x\": 0-100, \"y\": 0-100, \"zoom\": 1-3.5, \
-\"cam\": {\"x\": 0-100, \"y\": 0-100, \"b\": 0-100, \"h\": 0-100} (nur bei geteilt), \"untertitel_im_bild\": true|false, \"hook\": \"…\", \"plan\": \"…\"}";
+pub const FORMAT: &str = "\"bild\": {\"layout\": \"ganz\"|\"zoom\"|\"geteilt\"|\"cam\", \"x\": 0-100, \"y\": 0-100, \"zoom\": 1-3.5, \
+\"cam\": {\"x\": 0-100, \"y\": 0-100, \"b\": 0-100, \"h\": 0-100} (bei geteilt/cam), \"wechsel\": [{\"ab_s\": Zahl, \"layout\": …, \"x\": …, \"zoom\": …}], \"untertitel_im_bild\": true|false, \"hook\": \"…\", \"plan\": \"…\"}";
 
 fn num(v: &Value) -> Option<f64> {
     v.as_f64().filter(|n| n.is_finite())
@@ -118,39 +189,59 @@ pub fn parse(raw: &Value) -> Option<Bild> {
     if !b.is_object() {
         return None;
     }
-    let mut out = Bild::default();
-    out.layout = match b["layout"].as_str().unwrap_or("").trim().to_lowercase().as_str() {
-        "zoom" => Layout::Zoom,
-        "geteilt" => Layout::Geteilt,
-        _ => Layout::Ganz,
+    let c = &b["cam"];
+    let cam = match (pct(&c["x"]), pct(&c["y"]), pct(&c["b"]).or_else(|| pct(&c["w"])), pct(&c["h"])) {
+        (Some(x), Some(y), Some(w), Some(h)) if w >= 0.05 && h >= 0.05 => Some(Rect { x: x.min(1.0 - w), y: y.min(1.0 - h), w, h }),
+        _ => None,
     };
-    out.x = pct(&b["x"]).unwrap_or(0.5);
-    out.y = pct(&b["y"]).unwrap_or(0.5);
-    out.zoom = num(&b["zoom"]).unwrap_or(1.0).clamp(1.0, ZOOM_MAX);
-    if out.layout == Layout::Zoom && out.zoom < 1.05 {
-        out.layout = Layout::Ganz;
-    }
-    if out.layout == Layout::Geteilt {
-        let c = &b["cam"];
-        out.cam = match (pct(&c["x"]), pct(&c["y"]), pct(&c["b"]).or_else(|| pct(&c["w"])), pct(&c["h"])) {
-            (Some(x), Some(y), Some(w), Some(h)) if w >= 0.05 && h >= 0.05 => {
-                let (x, y) = (x.min(1.0 - w), y.min(1.0 - h));
-                Some(Rect { x, y, w, h })
-            }
-            _ => None,
-        };
-        if out.cam.is_none() {
-            out.layout = Layout::Ganz;
-        }
-    }
-    if out.layout == Layout::Ganz {
-        out.zoom = 1.0;
+    let mut out = Bild::default();
+    (out.layout, out.x, out.y, out.zoom) = layout_lesen(b, cam.is_some()).unwrap_or((Layout::Ganz, 0.5, 0.5, 1.0));
+    // spätere Wechsel: nur Zahlen und bekannte Layouts; kaputte fallen weg (nicht auf „ganz“, sonst springt das Bild)
+    let ws = b["wechsel"].as_array().map(|a| a.iter().take(8).collect::<Vec<_>>()).unwrap_or_default();
+    let ws = ws
+        .into_iter()
+        .filter_map(|w| {
+            let ab_s = num(&w["ab_s"])?;
+            let (layout, x, y, zoom) = layout_lesen(w, cam.is_some())?;
+            Some(Wechsel { ab_s, layout, x, y, zoom })
+        })
+        .collect();
+    out.wechsel = wechsel_ordnen(out.layout, out.x, out.y, out.zoom, ws);
+    let cam_noetig = |l: Layout| matches!(l, Layout::Geteilt | Layout::Cam);
+    if cam_noetig(out.layout) || out.wechsel.iter().any(|w| cam_noetig(w.layout)) {
+        out.cam = cam;
     }
     // nur echtes true zählt
     out.untertitel_im_bild = b["untertitel_im_bild"].as_bool() == Some(true);
     out.hook = hook_saeubern(b["hook"].as_str().unwrap_or(""));
     out.plan = b["plan"].as_str().unwrap_or("").chars().filter(|c| !c.is_control()).take(300).collect::<String>().trim().to_string();
     Some(out)
+}
+
+/// ein Layout aus der Antwort (Hauptbild oder Wechsel); None = unbekannt oder ohne Facecam nicht machbar
+fn layout_lesen(b: &Value, hat_cam: bool) -> Option<(Layout, f64, f64, f64)> {
+    let mut layout = match b["layout"].as_str().unwrap_or("").trim().to_lowercase().as_str() {
+        "zoom" => Layout::Zoom,
+        "geteilt" => Layout::Geteilt,
+        "cam" => Layout::Cam,
+        "ganz" => Layout::Ganz,
+        _ => return None,
+    };
+    if matches!(layout, Layout::Geteilt | Layout::Cam) && !hat_cam {
+        return None;
+    }
+    let (x, y) = (pct(&b["x"]).unwrap_or(0.5), pct(&b["y"]).unwrap_or(0.5));
+    let mut zoom = num(&b["zoom"]).unwrap_or(1.0).clamp(1.0, ZOOM_MAX);
+    if layout == Layout::Zoom && zoom < 1.05 {
+        layout = Layout::Ganz;
+    }
+    if layout != Layout::Zoom {
+        zoom = 1.0;
+    }
+    // x zählt nur bei zoom/geteilt, y nur bei zoom – Rest neutral (sonst gelten gleiche Layouts als verschieden)
+    let x = if matches!(layout, Layout::Zoom | Layout::Geteilt) { x } else { 0.5 };
+    let y = if layout == Layout::Zoom { y } else { 0.5 };
+    Some((layout, x, y, zoom))
 }
 
 /// höchstens so viele Zeichen Hook (passt in 2 Zeilen)
@@ -194,14 +285,14 @@ pub fn filter(bild: &Bild, ausschnitt: Option<&Ausschnitt>, untertitel: Option<&
     // Oberkante des Kanal-Hinweises (immer auf TEXT_Y); darüber endet das Bild
     let text_oben = if rows > 0 { TEXT_Y - (rows - 1) * TEXT_STEP } else { TEXT_Y + TEXT_STEP };
     let bild_unten = text_oben - TEXT_ABSTAND;
-    let base = layout_filter(bild, bild_unten);
+    let base = mit_wechseln(bild, bild_unten);
     let mut s = match ausschnitt {
         None => base,
-        Some(a) if a.zeiten.is_empty() => aus_filter(a.rect, bild_unten),
+        Some(a) if a.zeiten.is_empty() => aus_filter(a.rect, bild_unten, "x"),
         Some(a) => {
             // normales Layout, in den schwarzen Abschnitten der Ausschnitt darüber
             let when: Vec<String> = a.zeiten.iter().take(ZEITEN_MAX).map(|(v, b)| format!("between(t,{},{})", f(*v), f(*b))).collect();
-            format!("{base}[basis];{}[aus];[basis][aus]overlay=x=0:y=0:enable='{}'", aus_filter(a.rect, bild_unten), when.join("+"))
+            format!("{base}[basis];{}[aus];[basis][aus]overlay=x=0:y=0:enable='{}'", aus_filter(a.rect, bild_unten, "x"), when.join("+"))
         }
     };
     // Untertitel (ASS-Datei aus untertitel.rs) – nur ein vom Code gebauter Pfad, nie Text in der Kette;
@@ -228,18 +319,42 @@ fn fg_y(bild_unten: i64) -> String {
     format!("'min((H-h)/2,max({OBEN_MIN},{bild_unten}-h))'")
 }
 
-/// Sonnets Layout (ohne Text, ohne Ausgangslabel)
-fn layout_filter(bild: &Bild, bild_unten: i64) -> String {
-    let bg = "[0:v]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=8:2,eq=brightness=-0.12,scale=1080:1920,setsar=1[bg];";
+/// Sonnets Layout samt Wechseln: jedes Layout als eigener Zweig, spätere per `overlay=enable='gte(t,…)'` darüber
+/// (ohne Text, ohne Ausgangslabel)
+fn mit_wechseln(bild: &Bild, bild_unten: i64) -> String {
+    if bild.wechsel.is_empty() {
+        return layout_filter(bild, bild_unten, "");
+    }
+    let ws: Vec<&Wechsel> = bild.wechsel.iter().take(WECHSEL_MAX).collect();
+    let mut s = format!("{}[l0]", layout_filter(&bild.bei(0.0), bild_unten, "0"));
+    for (i, w) in ws.iter().enumerate() {
+        let n = i + 1;
+        s.push_str(&format!(";{}[l{n}]", layout_filter(&bild.mit(w), bild_unten, &n.to_string())));
+    }
+    for (i, w) in ws.iter().enumerate() {
+        let n = i + 1;
+        let unten = if i == 0 { "[l0]".to_string() } else { format!("[m{i}]") };
+        s.push_str(&format!(";{unten}[l{n}]overlay=x=0:y=0:enable='gte(t,{})'", f(w.ab_s.max(0.0))));
+        if n < ws.len() {
+            s.push_str(&format!("[m{n}]"));
+        }
+    }
+    s
+}
+
+/// ein Layout (ohne Text, ohne Ausgangslabel); `p` macht die Labels eindeutig, wenn mehrere in einem Graphen stehen
+fn layout_filter(bild: &Bild, bild_unten: i64, p: &str) -> String {
+    let bg = format!("[0:v]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=8:2,eq=brightness=-0.12,scale=1080:1920,setsar=1[bg{p}];");
     let fit = "scale=w=1080:h=1920:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1";
     match bild.layout {
-        Layout::Ganz => format!("{bg}[0:v]{fit}[fg];[bg][fg]overlay=x=(W-w)/2:y={}", fg_y(bild_unten)),
+        Layout::Ganz => format!("{bg}[0:v]{fit}[fg{p}];[bg{p}][fg{p}]overlay=x=(W-w)/2:y={}", fg_y(bild_unten)),
+        Layout::Cam => aus_filter(bild.cam.unwrap_or(Rect { x: 0.0, y: 0.0, w: 0.3, h: 0.3 }), bild_unten, p),
         Layout::Zoom => {
             let z = f(bild.zoom.clamp(1.0, ZOOM_MAX));
             let (x, y) = (f(bild.x.clamp(0.0, 1.0)), f(bild.y.clamp(0.0, 1.0)));
             format!(
-                "{bg}[0:v]crop=w='iw/{z}':h='min(ih,iw/{z}*16/9)':x='clip({x}*iw-ow/2,0,iw-ow)':y='clip({y}*ih-oh/2,0,ih-oh)',{fit}[fg];\
-[bg][fg]overlay=x=(W-w)/2:y={}",
+                "{bg}[0:v]crop=w='iw/{z}':h='min(ih,iw/{z}*16/9)':x='clip({x}*iw-ow/2,0,iw-ow)':y='clip({y}*ih-oh/2,0,ih-oh)',{fit}[fg{p}];\
+[bg{p}][fg{p}]overlay=x=(W-w)/2:y={}",
                 fg_y(bild_unten)
             )
         }
@@ -249,9 +364,9 @@ fn layout_filter(bild: &Bild, bild_unten: i64) -> String {
             let (cx, cy) = (c.x.clamp(0.0, 1.0 - cw), c.y.clamp(0.0, 1.0 - ch));
             let x = f(bild.x.clamp(0.0, 1.0));
             format!(
-                "[0:v]crop=w='iw*{}':h='ih*{}':x='iw*{}':y='ih*{}',scale=1080:{CAM_H}:force_original_aspect_ratio=increase,crop=1080:{CAM_H},setsar=1[cam];\
-[0:v]crop=w='min(iw,ih*1080/{GAME_H})':h='min(ih,iw*{GAME_H}/1080)':x='clip({x}*iw-ow/2,0,iw-ow)':y='(ih-oh)/2',scale=1080:{GAME_H},setsar=1[game];\
-[cam][game]vstack=inputs=2",
+                "[0:v]crop=w='iw*{}':h='ih*{}':x='iw*{}':y='ih*{}',scale=1080:{CAM_H}:force_original_aspect_ratio=increase,crop=1080:{CAM_H},setsar=1[cam{p}];\
+[0:v]crop=w='min(iw,ih*1080/{GAME_H})':h='min(ih,iw*{GAME_H}/1080)':x='clip({x}*iw-ow/2,0,iw-ow)':y='(ih-oh)/2',scale=1080:{GAME_H},setsar=1[game{p}];\
+[cam{p}][game{p}]vstack=inputs=2",
                 f(cw),
                 f(ch),
                 f(cx),
@@ -262,13 +377,13 @@ fn layout_filter(bild: &Bild, bild_unten: i64) -> String {
 }
 
 /// nur das Rechteck groß: zuschneiden, Hintergrund aus demselben Ausschnitt; über dem Textblock (wie ganz/zoom)
-fn aus_filter(r: Rect, bild_unten: i64) -> String {
+fn aus_filter(r: Rect, bild_unten: i64, p: &str) -> String {
     let r = clamp_rect(r);
     format!(
-        "[0:v]crop=w='iw*{}':h='ih*{}':x='iw*{}':y='ih*{}',setsar=1,split[aa][ab];\
-[aa]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=8:2,eq=brightness=-0.12,scale=1080:1920,setsar=1[abg];\
-[ab]scale=w=1080:h=1920:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1[afg];\
-[abg][afg]overlay=x='(W-w)/2':y={}",
+        "[0:v]crop=w='iw*{}':h='ih*{}':x='iw*{}':y='ih*{}',setsar=1,split[aa{p}][ab{p}];\
+[aa{p}]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=8:2,eq=brightness=-0.12,scale=1080:1920,setsar=1[abg{p}];\
+[ab{p}]scale=w=1080:h=1920:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1[afg{p}];\
+[abg{p}][afg{p}]overlay=x='(W-w)/2':y={}",
         f(r.w),
         f(r.h),
         f(r.x),
@@ -543,7 +658,9 @@ async fn render_preview(app: &App, id: &str) -> anyhow::Result<(Vec<u8>, bool)> 
         let st = app.state.lock().unwrap();
         let h = st.hits.iter().find(|h| h.clip.id == id).ok_or_else(|| anyhow::anyhow!("Treffer unbekannt"))?;
         let bild = h.stage2.as_ref().and_then(|v| v.bild.clone()).unwrap_or_default();
-        (bild, h.clip.broadcaster_name.clone(), h.clip.thumbnail_url.clone())
+        // Standbild = Clip-Mitte → Layout, das dann gilt (mit Schnitt liegt der Clip irgendwo darin: das letzte)
+        let mitte = if h.stage2.as_ref().is_some_and(|v| v.schnitt.is_some()) { f64::MAX } else { h.clip.duration / 2.0 };
+        (bild.bei(mitte), h.clip.broadcaster_name.clone(), h.clip.thumbnail_url.clone())
     };
     let sid = crate::tiktok::safe_id(id);
     anyhow::ensure!(!sid.is_empty(), "ungültige ID");
@@ -610,6 +727,45 @@ mod tests {
         assert_eq!(parse(&json!({"bild": {"hook": 5}})).unwrap().hook, "");
         let lang = hook_saeubern("Wie bekommt man bitte so dermaßen Angst vor einem kleinen Geräusch im Keller");
         assert!(lang.chars().count() <= HOOK_MAX && lang.starts_with("Wie bekommt") && !lang.ends_with(' '));
+    }
+
+    #[test]
+    fn wechsel_pruefen() {
+        let cam = json!({"x": 70, "y": 0, "b": 30, "h": 30});
+        let b = parse(&json!({"bild": {"layout": "cam", "cam": cam, "wechsel": [
+            {"ab_s": 30, "layout": "ganz"},
+            {"ab_s": 12.04, "layout": "geteilt", "x": 40},
+            {"ab_s": 14, "layout": "zoom", "zoom": 2},          // zu dicht am vorigen
+            {"ab_s": 50, "layout": "quatsch"},                 // unbekannt
+            {"ab_s": "x", "layout": "ganz"},
+        ]}})).unwrap();
+        assert_eq!(b.layout, Layout::Cam);
+        assert!(b.cam.is_some());
+        let zeiten: Vec<(f64, Layout)> = b.wechsel.iter().map(|w| (w.ab_s, w.layout)).collect();
+        assert_eq!(zeiten, vec![(12.0, Layout::Geteilt), (30.0, Layout::Ganz)]);
+        assert_eq!(b.wechsel[0].x, 0.4);
+        // ohne Facecam: cam/geteilt nicht machbar → Start ganz, solche Wechsel fallen weg
+        let b = parse(&json!({"bild": {"layout": "cam", "wechsel": [{"ab_s": 10, "layout": "geteilt"}, {"ab_s": 20, "layout": "zoom", "zoom": 2}]}})).unwrap();
+        assert_eq!((b.layout, b.wechsel.len(), b.wechsel[0].layout, b.cam), (Layout::Ganz, 1, Layout::Zoom, None));
+        // nie während des Hooks, nichts Gleiches, höchstens WECHSEL_MAX
+        let b = parse(&json!({"bild": {"layout": "ganz", "wechsel": [{"ab_s": 2, "layout": "zoom", "zoom": 2}, {"ab_s": 8, "layout": "ganz"},
+            {"ab_s": 10, "layout": "zoom", "zoom": 2}, {"ab_s": 20, "layout": "ganz"}, {"ab_s": 30, "layout": "zoom", "zoom": 3}]}})).unwrap();
+        assert_eq!(b.wechsel.iter().map(|w| w.ab_s).collect::<Vec<_>>(), vec![10.0, 20.0]);
+        // Standbild/Verschieben
+        let b = parse(&json!({"bild": {"layout": "cam", "cam": cam, "wechsel": [{"ab_s": 12, "layout": "geteilt"}]}})).unwrap();
+        assert_eq!((b.bei(5.0).layout, b.bei(12.0).layout, b.bei(5.0).wechsel.len()), (Layout::Cam, Layout::Geteilt, 0));
+        let mut v = b.clone();
+        v.wechsel_verschieben(10.0);
+        assert_eq!((v.layout, v.wechsel.len()), (Layout::Geteilt, 0));
+        let mut v = b.clone();
+        v.wechsel_verschieben(-5.0);
+        assert_eq!((v.layout, v.wechsel[0].ab_s), (Layout::Cam, 17.0));
+        // Filter: eindeutige Labels, Zeiten nur Zahlen
+        let f = filter(&b, None, None, "t", Some(FONT));
+        assert!(f.contains("[l0]") && f.contains("[l1]overlay=x=0:y=0:enable='gte(t,12.0000)'") && f.contains("[cam1]") && f.contains("[aa0]"));
+        let aus = Ausschnitt { rect: Rect { x: 0.1, y: 0.1, w: 0.2, h: 0.2 }, zeiten: vec![(1.0, 5.0)] };
+        let f = filter(&b, Some(&aus), None, "t", Some(FONT));
+        assert!(f.contains("[aax]") && f.contains("[basis]"));
     }
 
     #[test]

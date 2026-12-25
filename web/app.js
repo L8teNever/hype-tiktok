@@ -236,11 +236,12 @@ function cutLine(c) {
 }
 
 // Sonnets Bildaufteilung fürs Hochformat
-const LAYOUT = { ganz: "Ganzes Bild", zoom: "Zoom", geteilt: "Facecam oben, Spiel unten" };
+const LAYOUT = { ganz: "Ganzes Bild", zoom: "Zoom", geteilt: "Facecam oben, Spiel unten", cam: "Nur Facecam" };
+const layoutName = (l) => (LAYOUT[l.layout] || l.layout) + (l.layout === "zoom" ? ` ${Number(l.zoom).toFixed(1)}×` : "");
 function bildName(b) {
   if (!b) return "Ganzes Bild (Standard)";
-  return (LAYOUT[b.layout] || b.layout) + (b.layout === "zoom" ? ` ${Number(b.zoom).toFixed(1)}×` : "")
-    + (b.untertitel_im_bild ? " · Untertitel vom Stream" : "");
+  const wechsel = (b.wechsel || []).map((w) => ` → ab ${Math.round(Number(w.ab_s))} s ${layoutName(w)}`).join("");
+  return layoutName(b) + wechsel + (b.untertitel_im_bild ? " · Untertitel vom Stream" : "");
 }
 function bildLine(b) {
   if (!b) return "";

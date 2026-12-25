@@ -471,6 +471,8 @@ async fn process(app: &App, clip: &crate::twitch::Clip, auto: bool) -> anyhow::R
 pub struct Quelle {
     pub aus: Option<crate::bild::Ausschnitt>,
     pub ton: crate::untertitel::Ton,
+    /// Quelle ist die, auf die sich Sonnets Wechsel-Zeiten beziehen (nicht: Schnitt gewollt, aber Clip genommen)
+    pub zeiten_ok: bool,
 }
 
 fn bild_von(app: &App, clip_id: &str) -> crate::bild::Bild {
@@ -528,7 +530,7 @@ pub async fn fetch_source(
         report("schneidet", if mit_ut { "Untertitel werden erstellt" } else { "Ton wird auf Schimpfwörter geprüft" });
     }
     let ton = crate::untertitel::erstellen(app, src, out, mit_ut, zensieren).await;
-    Ok(Quelle { aus, ton })
+    Ok(Quelle { aus, ton, zeiten_ok: from_vod || !wanted_cut })
 }
 
 /// Auto-Modus: rendern, Opus schauen lassen; schlägt es ein anderes Hochformat vor, einmal neu rendern und nochmal schauen.
@@ -647,6 +649,14 @@ async fn render(
     bild: &crate::bild::Bild,
     q: &Quelle,
 ) -> anyhow::Result<()> {
+    // Wechsel-Zeiten passen nicht zur Quelle → nur das Start-Layout
+    let ohne;
+    let bild = if q.zeiten_ok || bild.wechsel.is_empty() {
+        bild
+    } else {
+        ohne = bild.bei(0.0);
+        &ohne
+    };
     // eigene Untertitel im Stream → unsere weglassen (Piepen bleibt); Hook oben am Anfang, wenn eingeschaltet
     let einbl: &[(f64, f64, String)] = if bild.untertitel_im_bild { &[] } else { &q.ton.einbl };
     let hook = if app.state.lock().unwrap().settings.hook { bild.hook.as_str() } else { "" };

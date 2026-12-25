@@ -3,12 +3,13 @@
 # HELFER=1: PC-Helfer (helfer/, vorher dort cargo build) rechnet Whisper und Video; HELFER=weg: Helfer stirbt vorher → Server rendert selbst, aber ohne Untertitel/Piep (die gibt es nur über den Helfer).
 # Grundlage wie e2e-bild: Twitch-Stub → Fake-Claude (Haiku/Sonnet, Sonnet antwortet mit "bild" im Modellformat)
 # → Standbild → Vorschau-JPEG → Upload im Browser-Modus gegen stub-studio (Nur ich).
+# WECHSEL=1: 10-s-Clip, Sonnet plant „erst nur Cam, ab 5 s geteilt“ → Bilder bei 1,2 s und 7 s (/tmp/e2e-ut-*-7s.jpg).
 # Voraussetzung: cargo build, node + playwright in /opt/tiktok-web, ffmpeg, python3.
 set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 T=$(mktemp -d)
 mkdir -p "$T/data"
-ffmpeg -loglevel error -f lavfi -i testsrc2=size=1920x1080:rate=30 -f lavfi -i sine=frequency=440 -t 4 -shortest -c:v libx264 -c:a aac "$T/sample.mp4"
+ffmpeg -loglevel error -f lavfi -i testsrc2=size=1920x1080:rate=30 -f lavfi -i sine=frequency=440 -t $([ "${WECHSEL:-0}" = 1 ] && echo 10 || echo 4) -shortest -c:v libx264 -c:a aac "$T/sample.mp4"
 cat > "$T/ytdlp" <<EOF
 #!/bin/sh
 while [ \$# -gt 0 ]; do [ "\$1" = "-o" ] && { cp "$T/sample.mp4" "\$2"; exit 0; }; shift; done
@@ -30,6 +31,9 @@ else:
          "nacktheit": False, "mehr_sehen": False,
          "bild": {"layout": "geteilt", "x": 60, "y": 50, "zoom": 1, "cam": {"x": 0, "y": 0, "b": 22, "h": 30},
                   "text": "Er fällt 🔥 schon wieder #fyp", "plan": "Facecam oben, Sturz darunter", "untertitel_im_bild": __UT__, "hook": "Wie bekommt man so {Angst}? 💀"}}
+    if __WECHSEL__:
+        r["bild"]["layout"] = "cam"
+        r["bild"]["wechsel"] = [{"ab_s": 5, "layout": "geteilt", "x": 60}, {"ab_s": "kaputt", "layout": "ganz"}]
 print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": json.dumps(r)}))
 EOF
 # Twitch-Stub: Token, Nutzer, ein frischer Clip
@@ -50,6 +54,7 @@ class H(BaseHTTPRequestHandler):
                              "view_count": 3, "created_at": now, "thumbnail_url": "", "duration": 4.0}], "pagination": {}})
 HTTPServer(("127.0.0.1", 9922), H).serve_forever()
 EOF
+sed -i "s/__WECHSEL__/$([ "${WECHSEL:-0}" = 1 ] && echo True || echo False)/" "$T/claude"
 sed -i "s/__UT__/$([ "${UT:-0}" = 1 ] && echo True || echo False)/" "$T/claude"
 # Fake-Whisper: schreibt eine Wort-SRT mit Schimpfwort bei 1,0–1,5 s
 cat > "$T/whisper" <<'EOW'
@@ -97,6 +102,7 @@ for i in $(seq 1 200); do vs=$(curl -s $A/hits/BildClip1/preview/video); case "$
 echo "$vs"
 V=$(ls "$T"/data/work/vorschau/*.mp4 | head -1); cp "$V" /tmp/e2e-ut-$UT.mp4
 ffmpeg -loglevel error -y -ss 1.2 -i "$V" -frames:v 1 /tmp/e2e-ut-$UT.jpg
+[ "${WECHSEL:-0}" = 1 ] && ffmpeg -loglevel error -y -ss 7 -i "$V" -frames:v 1 /tmp/e2e-ut-$UT-7s.jpg
 # Untertitel/Zensur nur über den PC-Helfer: ohne ihn rechnet der Server kein Whisper → kein Piep
 PIEP=$([ "$HELFER" = 1 ] && echo 1 || echo 0)
 echo "--- Ton um 1,25 s: Piep erwartet = $PIEP"

@@ -1036,6 +1036,15 @@ Antwortformat:\n{{\"interessant\": true|false, \"score\": 0-10, \"grund\": \"1�
     v2.mehr_sehen = false;
     v2.schnitt = if v2.interessant { parse_cut(&raw2, &win) } else { None };
     v2.bild = if v2.interessant { crate::bild::parse(&raw2).or(v.bild.clone()) } else { None };
+    // Wechsel-Zeiten: neue Antwort zählt im Fenster, gerendert wird ab Schnittbeginn → verschieben. Ohne gültigen
+    // Schnitt bzw. mit dem Bild vom 1. Blick (Clip-Zeiten, Lage im Fenster nur ±30 s genau) passen sie nicht → weg.
+    let neu_gesehen = crate::bild::parse(&raw2).is_some();
+    if let Some(b) = v2.bild.as_mut() {
+        match (&v2.schnitt, neu_gesehen) {
+            (Some(c), true) => b.wechsel_verschieben(c.start_s - win.start),
+            _ => *b = b.bei(0.0),
+        }
+    }
     // Nacktheit im Ausschnitt → ganz verwerfen (nicht auf den Clip zurückfallen, der liegt mitten darin)
     reject_nudity(&mut v2);
     v2.gesehen = format!("{} · dann {}", v.gesehen, seen2.label);
