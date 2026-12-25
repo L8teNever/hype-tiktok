@@ -18,6 +18,8 @@ pub struct Config {
     pub default_interval_s: u64,
     pub stage1_model: String,
     pub stage2_model: String,
+    /// Endkontrolle im Auto-Modus (schaut sich das fertige Video an)
+    pub review_model: String,
     /// Höchstdauer eines CLI-Aufrufs
     pub run_timeout_s: u64,
     /// TikTok-App (developers.tiktok.com, Login Kit + Content Posting API) – ohne die kein Upload
@@ -61,6 +63,7 @@ impl Config {
             default_interval_s: var("POLL_INTERVAL_S").and_then(|p| p.parse().ok()).unwrap_or(300),
             stage1_model: var("STAGE1_MODEL").unwrap_or_else(|| "haiku".into()),
             stage2_model: var("STAGE2_MODEL").unwrap_or_else(|| "sonnet".into()),
+            review_model: var("REVIEW_MODEL").unwrap_or_else(|| "opus".into()),
             run_timeout_s: var("RUN_TIMEOUT_S").and_then(|p| p.parse().ok()).unwrap_or(300),
             tiktok_client_key: var("TIKTOK_CLIENT_KEY"),
             tiktok_client_secret: var("TIKTOK_CLIENT_SECRET"),

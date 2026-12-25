@@ -56,6 +56,13 @@
   „Entfernen“ (mit Rückfrage) löscht Treffer, Verlauf-Eintrag, Vorschau und Render-Reste; ID bleibt in `seen`; 409 während des Uploads.
 - Testen ohne Login/Twitch: `CLAUDE_BIN` auf ein Fake-Skript, `TWITCH_API_URL`/`TWITCH_AUTH_URL` auf einen lokalen Stub;
   TikTok: `TIKTOK_API_URL`/`TIKTOK_AUTH_URL` auf einen Stub, `YTDLP_BIN` auf ein Skript, das eine Beispiel-MP4 kopiert.
+- Auto-Modus mit Endkontrolle (`abnahme.rs`): nur automatisch eingereihte Jobs (`TikTokJob.auto`) – nach dem Rendern
+  schaut `REVIEW_MODEL` (Standard opus, nur Read in frischem `work/abnahme-<id>/`: tafel.jpg/mitte.jpg vom Render, quelle.jpg
+  vom Original) drauf. Gepostet wird nur bei `"posten": true` (echtes bool); sonst darf es einmal ein neues `bild` vorschlagen
+  (über `bild::parse`, landet in `stage2.bild`, `bild::vorschau_veraltet`) → neu rendern → zweite Runde nur ja/nein.
+  Nein/Fehler → Status `abgelehnt` (kein Fehler, zählt nicht für FAILS, manueller Knopf geht weiter, postet ohne Kontrolle).
+  `lehre` = Modelltext: `clean_lehre` (eine Zeile, ≤ 160 Zeichen, keine Klammern), max. 20 in `state.lehren`, geht als
+  „Gestaltungshinweise“ in Sonnet- und Opus-Prompts, in den Einstellungen sichtbar/löschbar (`DELETE /api/lehren/{nr}`).
 - Einstellung `tiktok_privat` (Standard aus): aus = der TikTok-Knopf postet öffentlich, an = „Nur ich“. `tiktok_auto` bleibt aus.
 - TikTok-API kann nur Entwürfe (inbox, max. 5 ungepostete/24 h), keine Beschreibung. Direkt gepostet wird nur im
   Browser-Modus (inoffiziell, eigenes Clip-Konto, max. 10/Tag). Regeln dort: Cookie nie loggen/zurückgeben,

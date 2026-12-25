@@ -344,7 +344,8 @@ pub async fn run_worker(app: App) {
             let _ = tokio::time::timeout(Duration::from_secs(1800), app.tiktok_wake.notified()).await;
             continue;
         }
-        let res = process(&app, &clip).await;
+        let auto = app.state.lock().unwrap().hits.iter().find(|h| h.clip.id == clip.id).and_then(|h| h.tiktok.as_ref()).is_some_and(|j| j.auto);
+        let res = process(&app, &clip, auto).await;
         match res {
             Ok((status, detail)) => {
                 FAILS.store(0, Ordering::Relaxed);
@@ -408,14 +409,25 @@ pub fn safe_id(id: &str) -> String {
     id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect()
 }
 
-async fn process(app: &App, clip: &crate::twitch::Clip) -> anyhow::Result<(String, String)> {
+async fn process(app: &App, clip: &crate::twitch::Clip, auto: bool) -> anyhow::Result<(String, String)> {
     let dir = app.cfg.work_dir().join("render");
     tokio::fs::create_dir_all(&dir).await?;
     let id = safe_id(&clip.id);
     let src = dir.join(format!("{id}.src.mp4"));
     let out = dir.join(format!("{id}.tiktok.mp4"));
     let res = async {
-        fetch_and_render(app, clip, &src, &out, &|status, detail| set_job(app, &clip.id, status, detail)).await?;
+        let report = |status: &str, detail: &str| set_job(app, &clip.id, status, detail);
+        if auto {
+            // Auto-Modus: Opus schaut sich das fertige Video an, bevor es rausgeht (abgelehnt ist kein Fehler)
+            let q = fetch_source(app, clip, &src, &out, &report).await?;
+            let ergebnis = endkontrolle(app, clip, &src, &out, &q, &report).await;
+            q.aufraeumen().await;
+            if let Some(grund) = ergebnis? {
+                return Ok(("abgelehnt".to_string(), format!("Endkontrolle: {grund}")));
+            }
+        } else {
+            fetch_and_render(app, clip, &src, &out, &report).await?;
+        }
         if crate::tiktok_web::connected(app) {
             let (idee, privat) = {
                 let st = app.state.lock().unwrap();
@@ -436,6 +448,25 @@ async fn process(app: &App, clip: &crate::twitch::Clip) -> anyhow::Result<(Strin
     res
 }
 
+/// geladene Quelle: Ausschnitt (fast schwarzes Bild) und Untertitel-Datei – für einen oder mehrere Renderläufe
+pub struct Quelle {
+    pub aus: Option<crate::bild::Ausschnitt>,
+    pub ut: Option<std::path::PathBuf>,
+}
+
+impl Quelle {
+    pub async fn aufraeumen(self) {
+        if let Some(p) = self.ut {
+            let _ = tokio::fs::remove_file(p).await;
+        }
+    }
+}
+
+fn bild_von(app: &App, clip_id: &str) -> crate::bild::Bild {
+    let st = app.state.lock().unwrap();
+    st.hits.iter().find(|h| h.clip.id == clip_id).and_then(|h| h.stage2.as_ref()).and_then(|v| v.bild.clone()).unwrap_or_default()
+}
+
 /// Video laden (Sonnets Schnitt aus dem Stream, sonst der Clip) und ins Hochformat bringen – für Upload und Video-Vorschau.
 /// `report(status, detail)` meldet den Fortschritt.
 pub async fn fetch_and_render(
@@ -445,10 +476,24 @@ pub async fn fetch_and_render(
     out: &FsPath,
     report: &(dyn Fn(&str, &str) + Sync),
 ) -> anyhow::Result<()> {
-    let (schnitt, bild) = {
+    let q = fetch_source(app, clip, src, out, report).await?;
+    report("schneidet", "wird ins Hochformat gebracht");
+    let res = render(app, src, out, &clip.broadcaster_name, &bild_von(app, &clip.id), q.aus.clone(), q.ut.as_deref()).await;
+    q.aufraeumen().await;
+    res
+}
+
+/// Quelle laden, sichtbaren Bereich messen, Untertitel erstellen (noch nicht rendern)
+pub async fn fetch_source(
+    app: &App,
+    clip: &crate::twitch::Clip,
+    src: &FsPath,
+    out: &FsPath,
+    report: &(dyn Fn(&str, &str) + Sync),
+) -> anyhow::Result<Quelle> {
+    let schnitt = {
         let st = app.state.lock().unwrap();
-        let v = st.hits.iter().find(|h| h.clip.id == clip.id).and_then(|h| h.stage2.as_ref());
-        (v.and_then(|v| v.schnitt.clone()), v.and_then(|v| v.bild.clone()).unwrap_or_default())
+        st.hits.iter().find(|h| h.clip.id == clip.id).and_then(|h| h.stage2.as_ref()).and_then(|v| v.schnitt.clone())
     };
     let mut from_vod = false;
     let wanted_cut = schnitt.is_some();
@@ -472,12 +517,56 @@ pub async fn fetch_and_render(
     } else {
         None
     };
-    report("schneidet", "wird ins Hochformat gebracht");
-    let res = render(app, src, out, &clip.broadcaster_name, &bild, aus, ut.as_deref()).await;
-    if let Some(p) = ut {
-        let _ = tokio::fs::remove_file(p).await;
+    Ok(Quelle { aus, ut })
+}
+
+/// Auto-Modus: rendern, Opus schauen lassen; schlägt es ein anderes Hochformat vor, einmal neu rendern und nochmal schauen.
+/// Ok(None) = posten, Ok(Some(grund)) = nicht posten.
+async fn endkontrolle(
+    app: &App,
+    clip: &crate::twitch::Clip,
+    src: &FsPath,
+    out: &FsPath,
+    q: &Quelle,
+    report: &(dyn Fn(&str, &str) + Sync),
+) -> anyhow::Result<Option<String>> {
+    // zeigt das Video nur den Ausschnitt, ändert ein anderes Layout nichts
+    let aus_fest = q.aus.as_ref().is_some_and(|a| a.zeiten.is_empty());
+    let mut bild = bild_von(app, &clip.id);
+    for runde in 0..2 {
+        report("schneidet", if runde == 0 { "wird ins Hochformat gebracht" } else { "wird nach Opus' Vorschlag neu gerendert" });
+        render(app, src, out, &clip.broadcaster_name, &bild, q.aus.clone(), q.ut.as_deref()).await?;
+        report("prueft", "Opus schaut sich das fertige Video an");
+        let u = crate::abnahme::pruefen(app, clip, src, out, &bild, runde == 0, aus_fest).await;
+        if let Some(l) = &u.lehre {
+            let neu = crate::abnahme::lehre_merken(&mut app.state.lock().unwrap().lehren, l, crate::twitch::now_unix());
+            if neu {
+                tracing::info!("Endkontrolle hat etwas gelernt");
+            }
+        }
+        if u.posten {
+            return Ok(None);
+        }
+        let Some(mut neu) = u.bild else { return Ok(Some(u.grund)) };
+        // Text/Plan behalten, wenn Opus nur das Layout ändert
+        if neu.text.is_empty() {
+            neu.text = bild.text.clone();
+        }
+        if neu.plan.is_empty() {
+            neu.plan = format!("von der Endkontrolle geändert: {}", u.grund.chars().take(200).collect::<String>());
+        }
+        bild = neu;
+        {
+            let mut st = app.state.lock().unwrap();
+            if let Some(v) = st.hits.iter_mut().find(|h| h.clip.id == clip.id).and_then(|h| h.stage2.as_mut()) {
+                v.bild = Some(bild.clone());
+            }
+        }
+        // Vorschau zeigt sonst noch das alte Hochformat
+        crate::bild::vorschau_veraltet(app, &clip.id).await;
+        pipeline::save_state(app);
     }
-    res
+    Ok(Some("auch nach dem Neu-Rendern nicht gut genug".into()))
 }
 
 pub async fn run_cmd(mut cmd: tokio::process::Command, what: &str, timeout_s: u64) -> anyhow::Result<()> {

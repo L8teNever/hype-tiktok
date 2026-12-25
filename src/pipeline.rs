@@ -172,16 +172,19 @@ pub struct TikTokJob {
     pub at: u64,
     #[serde(default)]
     pub uploaded_at: Option<u64>,
+    /// vom Auto-Modus eingereiht → vor dem Posten Endkontrolle (abnahme.rs); von Hand geklickt = direkt posten
+    #[serde(default)]
+    pub auto: bool,
 }
 
 impl TikTokJob {
     pub fn new(status: &str, detail: &str) -> Self {
-        TikTokJob { status: status.into(), detail: detail.into(), at: now_unix(), uploaded_at: None }
+        TikTokJob { status: status.into(), detail: detail.into(), at: now_unix(), uploaded_at: None, auto: false }
     }
 
     /// noch nicht fertig (wartet oder läuft)
     pub fn busy(&self) -> bool {
-        matches!(self.status.as_str(), "wartet" | "laedt" | "schneidet" | "hochladen")
+        matches!(self.status.as_str(), "wartet" | "laedt" | "schneidet" | "prueft" | "hochladen")
     }
 }
 
@@ -204,6 +207,9 @@ pub struct PipelineState {
     /// Szenen, zu denen es schon einen Treffer gibt (gegen doppelte Treffer, siehe moment.rs)
     #[serde(default)]
     pub momente: Vec<crate::moment::Moment>,
+    /// was die Endkontrolle gelernt hat (Gestaltungshinweise für Sonnet/Opus, in den Einstellungen löschbar)
+    #[serde(default)]
+    pub lehren: Vec<crate::abnahme::Lehre>,
     #[serde(default)]
     pub last_poll: Option<u64>,
     #[serde(default)]
@@ -309,6 +315,7 @@ impl PipelineState {
             recent: Vec::new(),
             posted: Vec::new(),
             momente: Vec::new(),
+            lehren: Vec::new(),
             last_poll: None,
             last_error: None,
         }
@@ -470,7 +477,7 @@ async fn poll(app: &App, settings: &Settings) -> anyhow::Result<()> {
                 if settings.tiktok_auto && crate::tiktok::ready(app) {
                     let queued = st.hits.iter().filter(|h| h.tiktok.as_ref().is_some_and(|j| j.busy())).count() as u32;
                     if crate::tiktok::uploads_last_day(&st) + queued < settings.tiktok_max_day {
-                        hit.tiktok = Some(TikTokJob::new("wartet", "automatisch eingereiht"));
+                        hit.tiktok = Some(TikTokJob { auto: true, ..TikTokJob::new("wartet", "automatisch eingereiht – Endkontrolle vor dem Posten") });
                         app.tiktok_wake.notify_one();
                     }
                 }
@@ -654,11 +661,13 @@ ca. {:.0} s vor bis {:.0} s nach dem Clip zu sehen und kannst selbst den Ausschn
     };
     let system = format!("{STAGE2_SYSTEM} {NUDITY} {GUARD}");
     let bild = format!("{} (nur wenn interessant)", crate::bild::FORMAT);
+    // Gestaltungshinweise aus der Endkontrolle (gesäubert, siehe abnahme.rs)
+    let bild_prompt = format!("{}{}", crate::bild::PROMPT, crate::abnahme::lehren_text(&app.state.lock().unwrap().lehren));
     let prompt = format!(
         "Kriterien:\n{}\n\nClip:\n{}{media}\n\n{}\n\nAntwortformat:\n{{\"interessant\": true|false, \"score\": 0-10, \"grund\": \"1–2 Sätze, was im Clip passiert und warum (nicht) gut\", \"tiktok_idee\": \"Hook/Caption, nur wenn interessant\", \"nacktheit\": true|false, {bild}{mehr}",
         settings.criteria,
         serde_json::to_string_pretty(&clip_info(clip))?,
-        crate::bild::PROMPT
+        bild_prompt
     );
     let text = claude::ask(&app.cfg, &app.cfg.stage2_model, &system, &prompt, seen.image.is_some().then_some(dir)).await?;
     let (mut v, raw) = parse_verdict(&text);
@@ -701,7 +710,7 @@ Antwortformat:\n{{\"interessant\": true|false, \"score\": 0-10, \"grund\": \"1�
         media_text(&seen2, "des Stream-Ausschnitts"),
         crate::video::CUT_MIN_S,
         crate::video::CUT_MAX_S,
-        crate::bild::PROMPT,
+        bild_prompt,
     );
     let text2 = match claude::ask(&app.cfg, &app.cfg.stage2_model, &system, &prompt2, Some(dir)).await {
         Ok(t) => t,
@@ -750,6 +759,7 @@ pub async fn get_state(State(app): State<App>) -> Json<Value> {
         "hits": hits,
         "recent": st.recent.iter().take(80).collect::<Vec<_>>(),
         "posted": st.posted.iter().take(50).collect::<Vec<_>>(),
+        "lehren": st.lehren,
         "last_poll": st.last_poll,
         "last_error": st.last_error,
         "seen": st.seen.len(),

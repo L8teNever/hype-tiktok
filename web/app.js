@@ -207,7 +207,8 @@ function renderHits() {
 
 const TT_LABEL = { wartet: "⏳ wartet", laedt: "⬇️ lädt Clip", schneidet: "✂️ schneidet", hochladen: "⬆️ lädt hoch",
   im_postfach: "✅ im TikTok-Postfach", hochgeladen: "✅ hochgeladen", gepostet: "✅ gepostet",
-  gepostet_privat: "🔒 gepostet (Nur ich)", fehler: "⚠️ Fehler" };
+  gepostet_privat: "🔒 gepostet (Nur ich)", fehler: "⚠️ Fehler",
+  prueft: "🔎 Opus prüft", abgelehnt: "🚫 abgelehnt" };
 
 // eigener Schnitt aus dem Stream: der wird statt des Clips gepostet
 function cutLine(c) {
@@ -365,8 +366,8 @@ function ttButton(h) {
   const tt = state.data.tiktok || {};
   if (!tt.ready) return "";
   const j = h.tiktok;
-  if (j && ["wartet", "laedt", "schneidet", "hochladen"].includes(j.status)) return "";
-  const label = j ? (j.status === "fehler" ? "↻ Nochmal" : "⬆ Erneut posten") : "⬆ Zu TikTok";
+  if (j && ["wartet", "laedt", "schneidet", "prueft", "hochladen"].includes(j.status)) return "";
+  const label = j && j.status !== "abgelehnt" ? (j.status === "fehler" ? "↻ Nochmal" : "⬆ Erneut posten") : "⬆ Zu TikTok";
   return `<button class="tt-go" data-tt="${esc(h.clip.id)}" title="${(state.data.settings || {}).tiktok_privat ? "Zu TikTok posten (Nur ich)" : "Öffentlich auf TikTok posten"}">${label}</button>`;
 }
 
@@ -419,7 +420,25 @@ function renderTikTok() {
   $("s-tt-auto").checked = !!s.tiktok_auto;
   $("s-tt-privat").checked = s.tiktok_privat === true;
   $("s-tt-ut").checked = s.untertitel !== false;
+  renderLehren();
 }
+
+// was Opus bei der Endkontrolle gelernt hat (geht in künftige Prompts ein)
+function renderLehren() {
+  const l = state.data.lehren || [];
+  $("lehren").innerHTML = l.length
+    ? l.map((x, i) => `<li><span>${esc(x.text)}</span><button class="btn ghost" data-lehre="${i}" title="Vergessen">✕</button></li>`).join("")
+    : `<li class="muted">Noch nichts gelernt.</li>`;
+}
+
+$("lehren").onclick = async e => {
+  const b = e.target.closest("[data-lehre]");
+  if (!b) return;
+  if (!confirm("Diesen Hinweis vergessen?")) return;
+  b.disabled = true;
+  await api("/lehren/" + b.dataset.lehre, { method: "DELETE" });
+  await refresh();
+};
 
 $("ttw-connect").onclick = async () => {
   const cookie = $("ttw-cookie").value.trim();

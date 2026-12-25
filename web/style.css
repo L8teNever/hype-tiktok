@@ -248,3 +248,7 @@ button.tt-go { background: linear-gradient(135deg, var(--pink), #ff4f7b); box-sh
 @media (hover: none) {
   button:hover, a.btn:hover, .hit:hover { filter: none; }
 }
+.lehren { list-style: none; margin: 0; padding: 0; }
+.lehren li { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-top: 1px solid var(--line); }
+.lehren li span { flex: 1; color: var(--text); }
+.lehren li .btn { min-width: var(--tap); min-height: var(--tap); padding: 0; }

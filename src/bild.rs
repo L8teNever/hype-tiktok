@@ -518,6 +518,16 @@ pub async fn forget(app: &App, clip_id: &str) {
     }
 }
 
+/// Hochformat geändert: gerenderte Vorschauen weg (Standbild der Quelle und Ausschnitt-Messung bleiben)
+pub async fn vorschau_veraltet(app: &App, clip_id: &str) {
+    let dir = preview_dir(app);
+    let id = crate::tiktok::safe_id(clip_id);
+    VIDEO_JOBS.lock().unwrap().remove(&id);
+    for f in [format!("{id}.jpg"), format!("{id}.mp4")] {
+        let _ = tokio::fs::remove_file(dir.join(f)).await;
+    }
+}
+
 static PREVIEW_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
 /// GET /api/hits/{id}/preview → JPEG 1080×1920, so wie das TikTok aussähe

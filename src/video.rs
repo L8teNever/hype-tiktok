@@ -157,7 +157,7 @@ pub fn sheet_filter(duration: f64, font: Option<&str>, n: u32, width: u32) -> St
     format!("fps={}/{d:.2},scale={width}:-2{stamp},tile={n}x{n}", n * n)
 }
 
-async fn contact_sheet(app: &App, src: &Path, dest: &Path, duration: f64, n: u32, width: u32) -> anyhow::Result<()> {
+pub async fn contact_sheet(app: &App, src: &Path, dest: &Path, duration: f64, n: u32, width: u32) -> anyhow::Result<()> {
     let font = Path::new(FONT).exists().then_some(FONT);
     let mut cmd = tokio::process::Command::new(&app.cfg.ffmpeg_bin);
     cmd.args(["-y", "-loglevel", "error", "-i"])
@@ -174,7 +174,7 @@ async fn contact_sheet(app: &App, src: &Path, dest: &Path, duration: f64, n: u32
 /// Dateiname des Standbilds im Prüf-Ordner (wird bei Treffern für die Vorschau übernommen)
 pub const STILL: &str = "standbild.jpg";
 
-async fn still(app: &App, src: &Path, dest: &Path, at: f64) -> anyhow::Result<()> {
+pub async fn still(app: &App, src: &Path, dest: &Path, at: f64) -> anyhow::Result<()> {
     let at = if at.is_finite() && at > 0.0 { at } else { 0.0 };
     let mut cmd = tokio::process::Command::new(&app.cfg.ffmpeg_bin);
     cmd.args(["-y", "-loglevel", "error", "-ss", &format!("{at:.2}"), "-i"])
@@ -185,7 +185,7 @@ async fn still(app: &App, src: &Path, dest: &Path, at: f64) -> anyhow::Result<()
 }
 
 /// Länge einer Videodatei per ffprobe (liegt beim ffmpeg-Paket dabei)
-async fn probe_duration(src: &Path) -> Option<f64> {
+pub async fn probe_duration(src: &Path) -> Option<f64> {
     let out = tokio::process::Command::new("ffprobe")
         .args(["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0"])
         .arg(src)
