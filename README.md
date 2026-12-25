@@ -4,17 +4,20 @@ Twitch-Clip-Scout mit Claude. Ein Rust-Backend mit Weboberfläche, das als ein D
 
 1. Es fragt regelmäßig die **neuen Clips** deiner Twitch-Kanäle ab (Twitch Helix API).
 2. **Claude Haiku** sortiert alle neuen Clips eines Durchlaufs in einem Aufruf vor („könnte interessant sein?“).
-3. Für jeden Kandidaten schaut **Claude Sonnet** genauer hin (Metadaten + Vorschaubild) und schlägt eine TikTok-Hook vor.
+3. Für jeden Kandidaten schaut **Claude Sonnet** genauer hin (Metadaten + der Clip selbst: 9 Standbilder über die ganze Länge und der Ton als Text) und schlägt eine TikTok-Hook vor.
 4. Sagen **beide Ja**, erscheint der Clip mit Link auf der Seite.
 5. Optional: Mit verbundenem **TikTok-Konto** wird der Clip heruntergeladen (yt-dlp), mit ffmpeg ins Hochformat
-   (1080×1920, unscharfer Hintergrund, „twitch.tv/kanal“) gebracht und als **Entwurf** in dein TikTok-Postfach geladen –
-   per Knopf oder automatisch.
+   (1080×1920, unscharfer Hintergrund, „twitch.tv/kanal“) gebracht und zu TikTok hochgeladen – per Knopf oder automatisch.
+   Standardweg ist der **Browser-Modus** (direkt posten mit Beschreibung), alternativ die offizielle API (nur Entwürfe).
 
 Claude läuft über die **Claude-Code-CLI im Container** – du meldest dich auf der Seite per Link mit deinem
 Claude-Abo (Pro/Max) an, es wird kein API-Key gebraucht.
 
-> Die Agenten sehen kein Video. Sie urteilen über Titel, Spiel, Dauer, Alter, Views und (Sonnet) das Vorschaubild,
-> dazu ein starkes Signal: wie viele Zuschauer im selben Moment (±2 Min.) ebenfalls geclippt haben.
+> Haiku sieht nur Metadaten (Titel, Spiel, Dauer, Alter, Views) und ein starkes Signal: wie viele Zuschauer im selben
+> Moment (±2 Min.) ebenfalls geclippt haben. Für Sonnet lädt der Server den Clip (yt-dlp), baut daraus eine Bildtafel
+> (3×3 Bilder mit Zeitstempel, ffmpeg) und schreibt den Ton lokal mit whisper.cpp (Modell „base“) ab. Klappt das nicht,
+> gibt es als Rückfall das Vorschaubild. Auf der Karte steht, was Sonnet gesehen hat (👁 „9 Bilder + Ton“).
+> Sonnet läuft dabei im Ordner `work/pruefung/<clip>/` und darf nur dort lesen (Read-Tool).
 > Achtung: Clips tragen oft einfach den Stream-Titel, und frische Clips haben kaum Views.
 
 ## Start
@@ -35,7 +38,22 @@ Auf <https://dev.twitch.tv/console> eine App anlegen (OAuth-Redirect z. B. `http
 dann Client-ID und Secret als `TWITCH_CLIENT_ID` / `TWITCH_CLIENT_SECRET` setzen. Es wird nur ein App-Token
 (Client-Credentials) genutzt, kein Twitch-Login.
 
-### TikTok-App (optional)
+### TikTok über den Browser (Standard, inoffiziell)
+
+Der Container steuert ein echtes Chromium (Playwright, unter `xvfb`) und lädt das Video über
+`tiktok.com/tiktokstudio/upload` hoch – mit Beschreibung, Hashtags und wahlweise „Nur ich“ (privat).
+
+- Verbinden: im normalen Browser mit dem (am besten eigenen Clip-)Konto bei TikTok anmelden, den Wert des Cookies
+  `sessionid` (F12 → Application → Cookies) oder einen JSON-Export der Erweiterung „Cookie-Editor“ in
+  Einstellungen → TikTok einfügen. Danach im normalen Browser **nicht abmelden** (das macht die Sitzung ungültig).
+- Der Cookie wird nur ins Browser-Profil `/data/tiktok-web-profil` übernommen, die Eingabe sofort gelöscht.
+- Zum Start „Nur ich“ an und „automatisch“ aus lassen; nach jedem Lauf gibt es einen Screenshot (Link in den Einstellungen).
+- Captcha oder abgelaufene Sitzung → klare Fehlermeldung, der automatische Upload pausiert (auch nach 2 Fehlern in Folge).
+  Es wird nichts automatisch gelöst oder wiederholt.
+- **Risiko:** verstößt gegen die TikTok-Nutzungsbedingungen, kann das Konto sperren und bei Änderungen der Seite kaputtgehen.
+  Höchstens 10 Videos am Tag.
+
+### TikTok-App (optional, offizielle API)
 
 Auf <https://developers.tiktok.com> eine App mit **Login Kit** und **Content Posting API** (Scope `video.upload`)
 anlegen, Redirect-URI `https://<deine-domain>/api/tiktok/callback` eintragen, dann `TIKTOK_CLIENT_KEY` /
@@ -55,9 +73,13 @@ anlegen, Redirect-URI `https://<deine-domain>/api/tiktok/callback` eintragen, da
 | `STAGE1_MODEL` / `STAGE2_MODEL` | `haiku` / `sonnet` | Modelle der beiden Stufen |
 | `APP_PASSWORD` | – | Passwort für die Seite; ohne Passwort unbedingt z. B. Cloudflare Access davor |
 | `RUN_TIMEOUT_S` | `300` | Höchstdauer eines Claude-Aufrufs |
-| `DATA_DIR` | `/data` | Volume (Login, `state.json`, `tiktok.json`) |
+| `DATA_DIR` | `/data` | Volume (Login, `state.json`, `tiktok.json`, `tiktok-web.json`, `tiktok-web-profil/`) |
 | `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET` | – | TikTok-App (nur für den Upload) |
 | `TIKTOK_REDIRECT_URI` | aus Host-Header | feste Callback-URL, z. B. `https://tiktok.example.com/api/tiktok/callback` |
+| `WHISPER_BIN` | `whisper-cli` | whisper.cpp fürs Transkript |
+| `WHISPER_MODEL` | `/opt/whisper/ggml-base.bin` | Whisper-Modell (im Image enthalten) |
+| `WHISPER_THREADS` | `4` | CPU-Threads für Whisper |
+| `TIKTOK_WEB_CMD` | `xvfb-run -a node /opt/tiktok-web/tiktok-web.mjs` | Browser-Upload-Skript (Befehl, an Leerzeichen getrennt) |
 | `YTDLP_BIN` / `FFMPEG_BIN` | `yt-dlp` / `ffmpeg` | Programme für Download und Schnitt (yt-dlp aktualisiert sich nach `/data/bin`) |
 
 ## Hinweise

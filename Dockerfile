@@ -9,6 +9,17 @@ COPY src ./src
 COPY web ./web
 RUN touch src/main.rs && cargo build --release --locked
 
+# 1b) whisper.cpp (Ton der Clips → Text für die Sonnet-Prüfung), statisch, ohne CPU-Sonderbefehle des Build-Rechners
+FROM debian:bookworm-slim AS whisper
+ARG WHISPER_VERSION=v1.7.6
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential cmake git ca-certificates curl \
+ && git clone --depth 1 --branch ${WHISPER_VERSION} https://github.com/ggml-org/whisper.cpp /w \
+ && cmake -S /w -B /w/build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF \
+      -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF \
+ && cmake --build /w/build -j --config Release --target whisper-cli \
+ && mkdir -p /out && cp /w/build/bin/whisper-cli /out/ \
+ && curl -fsSL -o /out/ggml-base.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin
+
 # 2) Laufzeit: Node + Claude Code CLI (Bewertungen laufen über das Claude-Abo, kein API-Key)
 #    + ffmpeg/yt-dlp für die TikTok-Videos (yt-dlp wird beim Start nach /data/bin kopiert und aktualisiert sich dort selbst)
 FROM node:22-bookworm-slim
@@ -21,6 +32,22 @@ RUN apt-get update \
  && npm cache clean --force \
  && rm -rf /var/lib/apt/lists/*
 
+# 3) Browser-Upload zu TikTok (inoffiziell): Playwright + Chromium, sichtbar in einem virtuellen Bildschirm (xvfb)
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/pw
+WORKDIR /opt/tiktok-web
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends xvfb xauth \
+ && echo '{"name":"tiktok-web","private":true,"type":"module"}' > package.json \
+ && npm install --omit=dev playwright@1.57.0 \
+ && npx playwright install --with-deps chromium \
+ && chmod -R a+rX /opt/pw /opt/tiktok-web \
+ && npm cache clean --force \
+ && rm -rf /var/lib/apt/lists/*
+COPY scripts/tiktok-web.mjs /opt/tiktok-web/tiktok-web.mjs
+WORKDIR /
+
+COPY --from=whisper /out/whisper-cli /usr/local/bin/whisper-cli
+COPY --from=whisper /out/ggml-base.bin /opt/whisper/ggml-base.bin
 COPY --from=build /src/target/release/hype-tiktok /usr/local/bin/hype-tiktok
 
 # ohne Root; /data ist das Volume (Claude-Login, Einstellungen, Treffer)

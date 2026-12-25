@@ -10,7 +10,9 @@ mod config;
 mod login;
 mod pipeline;
 mod tiktok;
+mod tiktok_web;
 mod twitch;
+mod video;
 mod web;
 
 use std::sync::{Arc, Mutex};
@@ -35,6 +37,8 @@ pub struct App {
     pub tiktok_auth: Arc<Mutex<Option<tiktok::PendingAuth>>>,
     /// weckt den TikTok-Arbeiter (neuer Auftrag)
     pub tiktok_wake: Arc<Notify>,
+    /// immer nur ein Browser gleichzeitig (Login und Upload teilen sich das Profil)
+    pub tiktok_web_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 #[tokio::main]
@@ -53,6 +57,7 @@ async fn main() -> anyhow::Result<()> {
         wake: Default::default(),
         tiktok_auth: Default::default(),
         tiktok_wake: Default::default(),
+        tiktok_web_lock: Default::default(),
     };
 
     tokio::spawn(pipeline::run_loop(app.clone()));
@@ -74,7 +79,10 @@ async fn main() -> anyhow::Result<()> {
         .route("/tiktok/status", get(tiktok::status))
         .route("/tiktok/login", get(tiktok::login))
         .route("/tiktok/callback", get(tiktok::callback))
-        .route("/tiktok/logout", post(tiktok::logout));
+        .route("/tiktok/logout", post(tiktok::logout))
+        .route("/tiktok/web/login", post(tiktok_web::login))
+        .route("/tiktok/web/logout", post(tiktok_web::logout))
+        .route("/tiktok/web/screenshot", get(tiktok_web::screenshot));
 
     let router = Router::new()
         .nest("/api", api)

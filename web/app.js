@@ -183,7 +183,7 @@ function renderHits() {
       <div class="body">
         <h3><a href="${esc(url)}" target="_blank" rel="noopener">${esc(c.title)}</a></h3>
         <div class="meta">${esc(c.broadcaster_name)}${c.game ? " · " + esc(c.game) : ""} · ${ago(c.created_at)}${c.creator_name ? " · geclippt von " + esc(c.creator_name) : ""}</div>
-        <div class="why">${esc(v2.grund)}</div>
+        <div class="why">${esc(v2.grund)}${v2.gesehen ? ` <span class="seen" title="Das hat Sonnet vom Clip gesehen">👁 ${esc(v2.gesehen)}</span>` : ""}</div>
         ${v2.tiktok_idee ? `<div class="idea">💡 ${esc(v2.tiktok_idee)}</div>` : ""}
         ${ttLine(h)}
         <div class="foot">
@@ -199,7 +199,8 @@ function renderHits() {
 }
 
 const TT_LABEL = { wartet: "⏳ wartet", laedt: "⬇️ lädt Clip", schneidet: "✂️ schneidet", hochladen: "⬆️ lädt hoch",
-  im_postfach: "✅ im TikTok-Postfach", hochgeladen: "✅ hochgeladen", fehler: "⚠️ Fehler" };
+  im_postfach: "✅ im TikTok-Postfach", hochgeladen: "✅ hochgeladen", gepostet: "✅ gepostet",
+  gepostet_privat: "🔒 gepostet (Nur ich)", fehler: "⚠️ Fehler" };
 
 function ttLine(h) {
   const j = h.tiktok;
@@ -209,7 +210,7 @@ function ttLine(h) {
 
 function ttButton(h) {
   const tt = state.data.tiktok || {};
-  if (!tt.connected) return "";
+  if (!tt.ready) return "";
   const j = h.tiktok;
   if (j && ["wartet", "laedt", "schneidet", "hochladen"].includes(j.status)) return "";
   const label = j ? (j.status === "fehler" ? "Nochmal zu TikTok" : "Erneut zu TikTok") : "Zu TikTok";
@@ -232,18 +233,56 @@ $("hits").onclick = async (e) => {
 // ---------- TikTok ----------
 function renderTikTok() {
   const tt = state.data.tiktok || {};
+  const web = tt.web || {};
+  const s = state.data.settings;
+  // Browser-Konto (Clip-Konto)
+  $("ttw-info").textContent = web.connected
+    ? `Clip-Konto verbunden ✓${web.user ? " · @" + web.user : ""} · ${tt.uploads_24h || 0} Uploads in den letzten 24 h`
+    : "Verbinde dein Clip-Konto: Der Server postet dann selbst über tiktok.com (inoffiziell – TikTok kann das Konto sperren, darum ein eigenes Konto nehmen).";
+  $("ttw-form").classList.toggle("hidden", !!web.connected);
+  $("ttw-connect").classList.toggle("hidden", !!web.connected);
+  $("ttw-logout").classList.toggle("hidden", !web.connected);
+  $("ttw-shot").classList.toggle("hidden", !web.screenshot);
+  // offizielle API
   let info;
-  if (!tt.configured) info = "Noch nicht eingerichtet: TIKTOK_CLIENT_KEY und TIKTOK_CLIENT_SECRET in der docker-compose setzen (App auf developers.tiktok.com mit Login Kit + Content Posting API, Redirect-URI: " + location.origin + "/api/tiktok/callback).";
+  if (!tt.configured) info = "Nicht eingerichtet (TIKTOK_CLIENT_KEY / TIKTOK_CLIENT_SECRET, Redirect-URI: " + location.origin + "/api/tiktok/callback).";
   else if (tt.connected) info = `Verbunden ✓ · ${tt.uploads_24h || 0} von 5 Entwürfen in den letzten 24 h genutzt`;
   else info = "Nicht verbunden.";
   $("tt-info").textContent = info;
   $("tt-connect").classList.toggle("hidden", !tt.configured);
   $("tt-connect").textContent = tt.connected ? "Neu verbinden" : "Mit TikTok verbinden";
   $("tt-logout").classList.toggle("hidden", !tt.connected);
-  const s = state.data.settings;
+  // welcher Weg gerade genutzt wird
+  $("tt-mode").textContent = web.connected
+    ? (s.tiktok_privat ? "Videos werden direkt gepostet, aber nur für dich sichtbar („Nur ich“)." : "Videos werden direkt öffentlich gepostet – mit Sonnets Hook als Beschreibung.")
+    : tt.connected ? "Videos landen als Entwurf in deinem TikTok-Postfach – posten musst du in der App." : "";
   if (document.activeElement !== $("s-tt-max")) $("s-tt-max").value = s.tiktok_max_day || 3;
   $("s-tt-auto").checked = !!s.tiktok_auto;
+  $("s-tt-privat").checked = s.tiktok_privat !== false;
 }
+
+$("ttw-connect").onclick = async () => {
+  const cookie = $("ttw-cookie").value.trim();
+  if (!cookie) { $("ttw-cookie").focus(); return; }
+  const b = $("ttw-connect");
+  b.disabled = true; b.textContent = "Prüfe … (bis 1 Min.)";
+  try {
+    const r = await api("/tiktok/web/login", { method: "POST", body: { cookie } });
+    $("ttw-cookie").value = "";
+    alert("Clip-Konto verbunden ✓" + (r.user ? " (@" + r.user + ")" : ""));
+  } catch (err) {
+    alert("Verbinden fehlgeschlagen: " + err.message);
+  } finally {
+    b.disabled = false; b.textContent = "Verbinden";
+    refresh();
+  }
+};
+
+$("ttw-logout").onclick = async () => {
+  if (!confirm("Clip-Konto trennen? Die Sitzung auf dem Server wird gelöscht.")) return;
+  await api("/tiktok/web/logout", { method: "POST" }).catch(() => {});
+  refresh();
+};
 
 $("tt-logout").onclick = async () => {
   if (!confirm("TikTok-Verbindung trennen?")) return;
@@ -300,12 +339,13 @@ function fillSettings() {
 }
 $("settings").oninput = () => { state.settingsDirty = true; };
 // TikTok-Einstellungen speichern sofort
-["s-tt-auto", "s-tt-max"].forEach((id) => {
+["s-tt-auto", "s-tt-max", "s-tt-privat"].forEach((id) => {
   $(id).onchange = async () => {
     try {
       state.data = await api("/settings", { method: "PUT", body: {
         tiktok_auto: $("s-tt-auto").checked,
-        tiktok_max_day: Math.min(5, Math.max(1, Number($("s-tt-max").value) || 3)),
+        tiktok_max_day: Math.min(10, Math.max(1, Number($("s-tt-max").value) || 3)),
+        tiktok_privat: $("s-tt-privat").checked,
       } });
       $("tt-msg").textContent = "Gespeichert ✓";
       setTimeout(() => ($("tt-msg").textContent = ""), 2500);

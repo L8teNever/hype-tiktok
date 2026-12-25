@@ -1,0 +1,54 @@
+// Kleiner Nachbau von TikTok Studio für Tests von tiktok-web.mjs (TT_BASE_URL=http://127.0.0.1:9911).
+// Angemeldet ist, wer den Cookie sessionid=gut hat. STUB_SELECT=1 → Sichtbarkeit als <select>, sonst eigenes Dropdown.
+// STUB_NO_ONLYME=1 → ohne „Only me“. Was gepostet wurde, steht unter /log.
+import http from "node:http";
+
+const PORT = Number(process.env.STUB_PORT || 9911);
+const log = [];
+
+const dd = process.env.STUB_SELECT === "1"
+  ? `<select id="vis"><option>Everyone</option><option>Friends</option><option>Only me</option></select>`
+  : `<button type="button" role="combobox" id="vis">Everyone</button>
+     <ul id="opts" hidden><li role="option">Everyone</li><li role="option">Friends</li><li role="option">Only me</li></ul>`;
+// STUB_NO_ONLYME=1 → „Only me“ fehlt (Skript muss dann abbrechen)
+const dropdown = process.env.STUB_NO_ONLYME === "1" ? dd.replace(/<(option|li role="option")>Only me<\/(option|li)>/, "") : dd;
+
+const page = `<!doctype html><html><body>
+<h1>Upload</h1>
+<input type="file" accept="video/*" id="f">
+<div class="public-DraftEditor-content" contenteditable="true" role="combobox" id="cap" style="min-height:40px;border:1px solid #999"></div>
+<div class="vis"><span>Who can watch this video</span>${dropdown}</div>
+<div class="button-group"><button id="post" data-e2e="post_video_button" disabled>Post</button></div>
+<script>
+const vis = document.getElementById('vis');
+const val = () => vis.tagName === 'SELECT' ? vis.value : vis.textContent.trim();
+if (vis.tagName !== 'SELECT') {
+  const ul = document.getElementById('opts');
+  vis.onclick = () => { ul.hidden = false; };
+  ul.querySelectorAll('li').forEach(li => li.onclick = () => { vis.textContent = li.textContent; ul.hidden = true; });
+}
+document.getElementById('f').onchange = () => setTimeout(() => { document.getElementById('post').disabled = false; }, 1500);
+document.getElementById('post').onclick = async () => {
+  await fetch('/record', { method: 'POST', body: JSON.stringify({ caption: document.getElementById('cap').innerText, vis: val(), file: document.getElementById('f').files[0]?.name }) });
+  location.href = '/tiktokstudio/content';
+};
+</script></body></html>`;
+
+http.createServer((req, res) => {
+  const angemeldet = (req.headers.cookie || "").split(/;\s*/).includes("sessionid=gut");
+  const url = new URL(req.url, "http://x");
+  if (url.pathname === "/tiktokstudio/upload") {
+    if (!angemeldet) { res.writeHead(302, { location: "/login?redirect=studio" }); return res.end(); }
+    res.writeHead(200, { "content-type": "text/html" }); return res.end(page);
+  }
+  if (url.pathname === "/record") {
+    let b = ""; req.on("data", (d) => (b += d)); req.on("end", () => { log.push(JSON.parse(b)); res.end("ok"); }); return;
+  }
+  if (url.pathname === "/log") { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify(log)); }
+  if (url.pathname === "/passport/web/account/info/") {
+    res.writeHead(200, { "content-type": "application/json" });
+    return res.end(JSON.stringify({ data: angemeldet ? { username: "testclip" } : {} }));
+  }
+  res.writeHead(200, { "content-type": "text/html" });
+  res.end(`<html><body>${url.pathname}</body></html>`);
+}).listen(PORT, "127.0.0.1", () => console.log("stub auf", PORT));

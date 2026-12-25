@@ -4,6 +4,7 @@
 //! TikTok erlaubt höchstens 5 offene Entwürfe pro 24 Stunden – deshalb gibt es ein Tageslimit.
 
 use std::path::Path as FsPath;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use axum::extract::{Path, Query, State};
@@ -65,6 +66,11 @@ fn save_tokens(app: &App, t: &Tokens) -> anyhow::Result<()> {
     f.write_all(serde_json::to_string(t)?.as_bytes())?;
     std::fs::rename(&tmp, &path)?;
     Ok(())
+}
+
+/// Kann hochgeladen werden? Browser-Konto (bevorzugt) oder offizielle API
+pub fn ready(app: &App) -> bool {
+    crate::tiktok_web::connected(app) || connected(app)
 }
 
 pub fn connected(app: &App) -> bool {
@@ -157,6 +163,7 @@ pub async fn status(State(app): State<App>, headers: HeaderMap) -> Json<Value> {
         "scope": t.as_ref().map(|t| t.scope.clone()),
         "redirect_uri": redirect_uri(&app, &headers),
         "max_per_day": MAX_PER_DAY,
+        "web": crate::tiktok_web::status_json(&app),
     }))
 }
 
@@ -237,7 +244,7 @@ pub async fn logout(State(app): State<App>) -> Json<Value> {
 /// „Zu TikTok“ an einem Treffer
 pub async fn queue_hit(State(app): State<App>, Path(id): Path<String>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let err = |m: &str| (StatusCode::BAD_REQUEST, Json(json!({"error": m})));
-    if !connected(&app) {
+    if !ready(&app) {
         return Err(err("TikTok ist nicht verbunden (Einstellungen → TikTok)"));
     }
     {
@@ -268,7 +275,7 @@ fn set_job(app: &App, id: &str, status: &str, detail: &str) {
         j.status = status.into();
         j.detail = detail.chars().take(300).collect();
         j.at = now_unix();
-        if status == "im_postfach" || status == "hochgeladen" {
+        if ["im_postfach", "hochgeladen", "gepostet", "gepostet_privat"].contains(&status) {
             j.uploaded_at = Some(now_unix());
         }
     }
@@ -299,24 +306,40 @@ pub async fn run_worker(app: App) {
             let _ = tokio::time::timeout(Duration::from_secs(120), app.tiktok_wake.notified()).await;
             continue;
         };
-        if !connected(&app) {
+        if !ready(&app) {
             set_job(&app, &clip.id, "fehler", "TikTok ist nicht verbunden");
             pipeline::save_state(&app);
             continue;
         }
-        if uploads_last_day(&app.state.lock().unwrap()) >= MAX_PER_DAY {
-            // TikTok nimmt nicht mehr als 5 offene Entwürfe pro Tag – später nochmal
-            set_job(&app, &clip.id, "wartet", "Tageslimit erreicht (5 Entwürfe in 24 h) – geht später automatisch weiter");
+        let web = crate::tiktok_web::connected(&app);
+        // API: TikTok nimmt nicht mehr als 5 offene Entwürfe pro Tag; Browser: eigene Obergrenze, damit es nicht auffällt
+        let max = if web { crate::tiktok_web::MAX_PER_DAY } else { MAX_PER_DAY };
+        if uploads_last_day(&app.state.lock().unwrap()) >= max {
+            set_job(&app, &clip.id, "wartet", &format!("Tageslimit erreicht ({max} in 24 h) – geht später automatisch weiter"));
             pipeline::save_state(&app);
             let _ = tokio::time::timeout(Duration::from_secs(1800), app.tiktok_wake.notified()).await;
             continue;
         }
         let res = process(&app, &clip).await;
         match res {
-            Ok((status, detail)) => set_job(&app, &clip.id, &status, &detail),
+            Ok((status, detail)) => {
+                FAILS.store(0, Ordering::Relaxed);
+                set_job(&app, &clip.id, &status, &detail)
+            }
             Err(e) => {
                 tracing::warn!("TikTok-Upload {}: {e:#}", clip.id);
-                set_job(&app, &clip.id, "fehler", &format!("{e:#}"))
+                let mut detail = format!("{e:#}");
+                // Fehlversuche nicht stur wiederholen (fällt bei TikTok auf): nach 2 Fehlern in Folge Automatik aus
+                let fails = FAILS.fetch_add(1, Ordering::Relaxed) + 1;
+                let blocked = e.downcast_ref::<crate::tiktok_web::ScriptError>().is_some_and(|s| s.code == "captcha" || s.code == "nicht_angemeldet");
+                if fails >= 2 || blocked {
+                    let mut st = app.state.lock().unwrap();
+                    if st.settings.tiktok_auto {
+                        st.settings.tiktok_auto = false;
+                        detail.push_str(" – automatischer Upload wurde pausiert");
+                    }
+                }
+                set_job(&app, &clip.id, "fehler", &detail)
             }
         }
         pipeline::save_state(&app);
@@ -324,6 +347,8 @@ pub async fn run_worker(app: App) {
 }
 
 static YTDLP: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+/// Fehlversuche in Folge (setzt sich bei Erfolg zurück)
+static FAILS: AtomicU32 = AtomicU32::new(0);
 
 /// Ist YTDLP_BIN nicht gesetzt (Standard „yt-dlp“), wird das Programm aus dem Image nach /data/bin kopiert –
 /// dort darf es sich selbst ersetzen (`yt-dlp -U`), im Image-Ordner nicht.
@@ -353,7 +378,7 @@ async fn prepare_ytdlp(app: &App) -> String {
     local.to_string_lossy().into_owned()
 }
 
-fn safe_id(id: &str) -> String {
+pub fn safe_id(id: &str) -> String {
     id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect()
 }
 
@@ -368,8 +393,19 @@ async fn process(app: &App, clip: &crate::twitch::Clip) -> anyhow::Result<(Strin
         download_clip(app, &clip.url, &src).await?;
         set_job(app, &clip.id, "schneidet", "wird ins Hochformat gebracht");
         render(app, &src, &out, &clip.broadcaster_name).await?;
-        set_job(app, &clip.id, "hochladen", "wird zu TikTok hochgeladen");
-        upload(app, &out).await
+        if crate::tiktok_web::connected(app) {
+            let (idee, privat) = {
+                let st = app.state.lock().unwrap();
+                let idee = st.hits.iter().find(|h| h.clip.id == clip.id).and_then(|h| h.stage2.as_ref()).map(|v| v.tiktok_idee.clone()).unwrap_or_default();
+                (idee, st.settings.tiktok_privat)
+            };
+            let (text, tags) = crate::tiktok_web::caption(clip, &idee);
+            set_job(app, &clip.id, "hochladen", if privat { "wird gepostet (Nur ich)" } else { "wird öffentlich gepostet" });
+            crate::tiktok_web::upload(app, &out, &text, &tags, privat).await
+        } else {
+            set_job(app, &clip.id, "hochladen", "wird zu TikTok hochgeladen");
+            upload(app, &out).await
+        }
     }
     .await;
     let _ = tokio::fs::remove_file(&src).await;
@@ -377,7 +413,7 @@ async fn process(app: &App, clip: &crate::twitch::Clip) -> anyhow::Result<(Strin
     res
 }
 
-async fn run_cmd(mut cmd: tokio::process::Command, what: &str, timeout_s: u64) -> anyhow::Result<()> {
+pub async fn run_cmd(mut cmd: tokio::process::Command, what: &str, timeout_s: u64) -> anyhow::Result<()> {
     cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped()).kill_on_drop(true);
     let child = cmd.spawn().map_err(|e| anyhow::anyhow!("{what} nicht startbar: {e}"))?;
     let out = tokio::time::timeout(Duration::from_secs(timeout_s), child.wait_with_output())
@@ -391,7 +427,7 @@ async fn run_cmd(mut cmd: tokio::process::Command, what: &str, timeout_s: u64) -
     Ok(())
 }
 
-async fn download_clip(app: &App, url: &str, dest: &FsPath) -> anyhow::Result<()> {
+pub async fn download_clip(app: &App, url: &str, dest: &FsPath) -> anyhow::Result<()> {
     if !url.starts_with("https://") {
         anyhow::bail!("ungültige Clip-URL");
     }

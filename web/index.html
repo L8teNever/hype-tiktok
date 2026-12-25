@@ -89,7 +89,7 @@
           <label>Worauf sollen die Agenten achten?
             <textarea id="s-criteria" rows="6"></textarea>
           </label>
-          <label class="check"><input type="checkbox" id="s-thumb"> Sonnet sieht sich zusätzlich das Vorschaubild an</label>
+          <label class="check"><input type="checkbox" id="s-thumb"> Sonnet schaut sich den Clip an (9 Bilder + Ton als Text, sonst Vorschaubild)</label>
           <label class="check"><input type="checkbox" id="s-enabled"> Automatisch prüfen</label>
           <p class="muted" id="s-models"></p>
           <div class="row">
@@ -99,16 +99,42 @@
         </form>
         <div class="card">
           <h3>TikTok</h3>
-          <p id="tt-info" class="muted"></p>
-          <div class="row wrap tt-row">
-            <a id="tt-connect" class="btn" href="/api/tiktok/login">Mit TikTok verbinden</a>
-            <button id="tt-logout" class="ghost hidden">Trennen</button>
+          <p id="ttw-info" class="muted"></p>
+          <div id="ttw-form">
+            <label>Login-Cookie deines Clip-Kontos
+              <textarea id="ttw-cookie" rows="3" autocomplete="off" spellcheck="false" placeholder="Wert von „sessionid“ – oder den ganzen Cookie-Export (JSON)"></textarea>
+            </label>
+            <details class="howto">
+              <summary>Wo finde ich das?</summary>
+              <ol>
+                <li>Am PC in Chrome mit dem <b>Clip-Konto</b> auf tiktok.com anmelden.</li>
+                <li><kbd>F12</kbd> → Reiter <b>Application</b> (Anwendung) → links <b>Cookies</b> → <code>https://www.tiktok.com</code>.</li>
+                <li>Zeile <code>sessionid</code> suchen, den <b>Value</b> kopieren und hier einfügen.</li>
+              </ol>
+              <p>Alternativ mit der Erweiterung „Cookie-Editor“: auf tiktok.com „Export → JSON“ und alles einfügen (zuverlässiger).
+                Der Cookie wird nur zum Anmelden genutzt und danach gelöscht; die Sitzung bleibt im Browser-Profil auf dem Server.
+                Nicht im TikTok-Browser abmelden – das macht die Sitzung ungültig.</p>
+            </details>
           </div>
-          <label class="check"><input type="checkbox" id="s-tt-auto"> Neue Treffer automatisch als Entwurf zu TikTok schicken</label>
-          <label>Höchstens … automatische Uploads pro Tag <small>(TikTok erlaubt max. 5 offene Entwürfe in 24 h)</small>
-            <input id="s-tt-max" type="number" min="1" max="5">
+          <div class="row wrap tt-row">
+            <button id="ttw-connect">Verbinden</button>
+            <button id="ttw-logout" class="ghost hidden">Trennen</button>
+            <a id="ttw-shot" class="btn ghost hidden" href="/api/tiktok/web/screenshot" target="_blank" rel="noopener">Letzter Screenshot</a>
+          </div>
+          <label class="check"><input type="checkbox" id="s-tt-privat"> Als „Nur ich“ posten (privat) – zum Testen, später ausschalten</label>
+          <label class="check"><input type="checkbox" id="s-tt-auto"> Neue Treffer automatisch zu TikTok</label>
+          <label>Höchstens … automatische Uploads pro Tag <small>(Browser bis 10, offizielle API bis 5)</small>
+            <input id="s-tt-max" type="number" min="1" max="10">
           </label>
-          <p class="muted"><span id="tt-msg"></span> Videos landen als Entwurf in deinem TikTok-Postfach – posten musst du in der App.</p>
+          <p class="muted"><span id="tt-msg"></span> <span id="tt-mode"></span></p>
+          <details class="howto">
+            <summary>Offizielle TikTok-API (nur Entwürfe, max. 5 am Tag)</summary>
+            <p id="tt-info" class="muted"></p>
+            <div class="row wrap tt-row">
+              <a id="tt-connect" class="btn" href="/api/tiktok/login">Mit TikTok verbinden</a>
+              <button id="tt-logout" class="ghost hidden">Trennen</button>
+            </div>
+          </details>
         </div>
         <div class="card">
           <h3>Claude</h3>

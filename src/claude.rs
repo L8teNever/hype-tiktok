@@ -35,14 +35,16 @@ fn pasted_token(cfg: &Config) -> Option<String> {
     std::fs::read_to_string(cfg.token_file()).ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty())
 }
 
-/// Ein Prompt, eine Antwort (Text). Clip-Titel sind fremder Text: deshalb ohne Tools (nur `Read`, wenn ein
-/// Vorschaubild angesehen werden soll), ohne MCP, ohne Session und ohne Permission-Bypass.
-pub async fn ask(cfg: &Config, model: &str, system: &str, prompt: &str, read_tool: bool) -> anyhow::Result<String> {
+/// Ein Prompt, eine Antwort (Text). Clip-Titel sind fremder Text: deshalb ohne Tools, ohne MCP, ohne Session und ohne
+/// Permission-Bypass. Mit `read_dir` gibt es nur `Read`, und die CLI läuft in genau diesem Ordner: Lesen ist dann nur
+/// darin erlaubt, alles andere (auch Symlinks nach draußen) wird im -p-Modus verweigert – sonst könnte ein präparierter
+/// Titel z. B. Tokens auslesen lassen. Nie `--allowedTools Read` pauschal setzen (gibt das ganze Dateisystem frei).
+pub async fn ask(cfg: &Config, model: &str, system: &str, prompt: &str, read_dir: Option<&std::path::Path>) -> anyhow::Result<String> {
     let mut cmd = command(cfg);
     cmd.args(["-p", "--model", model, "--output-format", "json", "--no-session-persistence", "--strict-mcp-config"])
         .args(["--system-prompt", system]);
-    if read_tool {
-        cmd.args(["--tools", "Read", "--allowedTools", "Read"]);
+    if let Some(dir) = read_dir {
+        cmd.current_dir(dir).args(["--tools", "Read"]);
     } else {
         cmd.args(["--tools", ""]);
     }

@@ -10,7 +10,7 @@ use tokio::sync::Mutex;
 
 use crate::config::Config;
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Clip {
     pub id: String,
     pub url: String,

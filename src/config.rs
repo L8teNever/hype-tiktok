@@ -30,6 +30,12 @@ pub struct Config {
     pub tiktok_auth: String,
     pub ytdlp_bin: String,
     pub ffmpeg_bin: String,
+    /// Befehl für den Browser-Upload (inoffiziell, eigenes Clip-Konto); Argumente werden angehängt
+    pub tiktok_web_cmd: String,
+    /// whisper.cpp für das Transkript des Clip-Tons (Sonnet-Prüfung)
+    pub whisper_bin: String,
+    pub whisper_model: String,
+    pub whisper_threads: u32,
 }
 
 impl Config {
@@ -58,6 +64,10 @@ impl Config {
             tiktok_auth: var("TIKTOK_AUTH_URL").unwrap_or_else(|| "https://www.tiktok.com/v2/auth/authorize/".into()),
             ytdlp_bin: var("YTDLP_BIN").unwrap_or_else(|| "yt-dlp".into()),
             ffmpeg_bin: var("FFMPEG_BIN").unwrap_or_else(|| "ffmpeg".into()),
+            tiktok_web_cmd: var("TIKTOK_WEB_CMD").unwrap_or_else(|| "xvfb-run -a node /opt/tiktok-web/tiktok-web.mjs".into()),
+            whisper_bin: var("WHISPER_BIN").unwrap_or_else(|| "whisper-cli".into()),
+            whisper_model: var("WHISPER_MODEL").unwrap_or_else(|| "/opt/whisper/ggml-base.bin".into()),
+            whisper_threads: var("WHISPER_THREADS").and_then(|p| p.parse().ok()).unwrap_or(4),
         };
         for d in [cfg.claude_dir(), cfg.work_dir()] {
             std::fs::create_dir_all(d)?;
@@ -70,7 +80,7 @@ impl Config {
         self.data_dir.join("claude")
     }
 
-    /// Arbeitsordner der CLI (Vorschaubilder für die Bewertung landen hier)
+    /// Arbeitsordner der CLI (Bilder für die Bewertung landen in pruefung/)
     pub fn work_dir(&self) -> PathBuf {
         self.data_dir.join("work")
     }
