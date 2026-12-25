@@ -87,6 +87,7 @@ header { position: sticky; top: 0; z-index: 20; }
 .actions { grid-area: actions; display: flex; gap: 8px; }
 .actions button { min-height: 38px; padding: 0 12px; font-size: 14px; border-radius: 11px; }
 .actions .lbl { display: none; }
+.actions button.on { background: var(--accent, #8b5cf6); border-color: transparent; color: #fff; }
 
 /* Reiter: am Handy unten als App-Leiste */
 .tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; display: grid; grid-template-columns: repeat(3, 1fr);

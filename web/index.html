@@ -26,7 +26,7 @@
         <div id="status" class="status"></div>
         <div class="actions">
           <button id="poll" class="ghost" title="Kanäle jetzt nach neuen Clips durchsuchen">↻ <span class="lbl">Jetzt prüfen</span></button>
-          <button id="claude-btn" class="ghost"></button>
+          <button id="auto-btn" class="ghost" title="Auto-Modus: neue Treffer automatisch zu TikTok (mit Opus-Endkontrolle)"></button>
         </div>
       </div>
       <nav class="tabs">
@@ -139,8 +139,8 @@
             <summary>Was Opus sich gemerkt hat</summary>
             <ul id="lehren" class="lehren"></ul>
           </details>
-          <label>Höchstens … automatische Uploads pro Tag <small>(Browser bis 10, offizielle API bis 5)</small>
-            <input id="s-tt-max" type="number" min="1" max="10">
+          <label>Höchstens so viele TikTok-Uploads pro Tag <small>(Browser 1–50, gilt auch für den Knopf; offizielle API immer max. 5)</small>
+            <input id="s-tt-max" type="number" min="1" max="50">
           </label>
           <p class="muted"><span id="tt-msg"></span> <span id="tt-mode"></span></p>
           <details class="howto">
@@ -181,7 +181,8 @@
         <div class="card">
           <h3 class="sec"><span class="ic">✳️</span>Claude</h3>
           <p id="acc-info" class="muted"></p>
-          <button id="logout" class="ghost danger">Abmelden</button>
+          <div class="row wrap"><button id="claude-btn" class="ghost"></button>
+          <button id="logout" class="ghost danger">Abmelden</button></div>
         </div>
       </div>
     </main>

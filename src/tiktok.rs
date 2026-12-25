@@ -336,8 +336,8 @@ pub async fn run_worker(app: App) {
             continue;
         }
         let web = crate::tiktok_web::connected(&app);
-        // API: TikTok nimmt nicht mehr als 5 offene Entwürfe pro Tag; Browser: eigene Obergrenze, damit es nicht auffällt
-        let max = if web { crate::tiktok_web::MAX_PER_DAY } else { MAX_PER_DAY };
+        // API: TikTok nimmt nicht mehr als 5 offene Entwürfe pro Tag; Browser: Einstellung (1–50), gilt auch für den Knopf
+        let max = if web { app.state.lock().unwrap().settings.tiktok_max_day.clamp(1, crate::tiktok_web::MAX_PER_DAY) } else { MAX_PER_DAY };
         if uploads_last_day(&app.state.lock().unwrap()) >= max {
             set_job(&app, &clip.id, "wartet", &format!("Tageslimit erreicht ({max} in 24 h) – geht später automatisch weiter"));
             pipeline::save_state(&app);

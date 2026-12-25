@@ -60,6 +60,17 @@ async function refreshClaude() {
 }
 
 $("claude-btn").onclick = () => go("#/claude");
+// Auto-Modus direkt oben umschalten (gleiche Einstellung wie unter Einstellungen → TikTok)
+$("auto-btn").onclick = async () => {
+  const s = (state.data && state.data.settings) || {};
+  const an = !s.tiktok_auto;
+  if (an && !confirm(s.tiktok_privat ? "Auto-Modus einschalten? Neue Treffer werden nach Opus-Kontrolle als „Nur ich“ gepostet."
+    : "Auto-Modus einschalten? Neue Treffer werden nach Opus-Kontrolle ÖFFENTLICH gepostet.")) return;
+  try {
+    state.data = await api("/settings", { method: "PUT", body: { tiktok_auto: an } });
+    renderTikTok();
+  } catch (err) { alert(err.message); }
+};
 $("login-close").onclick = () => leave();
 
 function hideLogin() { clearInterval(state.loginTimer); $("login").classList.add("hidden"); }
@@ -161,7 +172,7 @@ function renderWarn() {
   const d = state.data; if (!d) return;
   const msgs = [];
   if (!d.twitch_configured) msgs.push("Twitch ist nicht eingerichtet: TWITCH_CLIENT_ID und TWITCH_CLIENT_SECRET in der docker-compose setzen (App auf dev.twitch.tv/console anlegen).");
-  if (state.claude && !state.claude.loggedIn) msgs.push("Claude ist nicht angemeldet – oben rechts auf „Claude anmelden“.");
+  if (state.claude && !state.claude.loggedIn) msgs.push("Claude ist nicht angemeldet – Einstellungen → Claude → „Claude anmelden“.");
   else if (d.last_error) msgs.push("Letzte Prüfung: " + d.last_error);
   $("warn").innerHTML = msgs.map(esc).join("<br>");
   $("warn").classList.toggle("hidden", !msgs.length);
@@ -419,6 +430,8 @@ function renderTikTok() {
     : tt.connected ? "Videos landen als Entwurf in deinem TikTok-Postfach – posten musst du in der App." : "";
   if (document.activeElement !== $("s-tt-max")) $("s-tt-max").value = s.tiktok_max_day || 3;
   $("s-tt-auto").checked = !!s.tiktok_auto;
+  $("auto-btn").textContent = s.tiktok_auto ? "🤖 Auto an" : "🤖 Auto aus";
+  $("auto-btn").classList.toggle("on", !!s.tiktok_auto);
   $("s-tt-privat").checked = s.tiktok_privat === true;
   $("s-tt-ut").checked = s.untertitel !== false;
   $("s-tt-zensur").checked = s.zensieren !== false;
@@ -580,7 +593,7 @@ $("settings").oninput = () => { state.settingsDirty = true; };
     try {
       state.data = await api("/settings", { method: "PUT", body: {
         tiktok_auto: $("s-tt-auto").checked,
-        tiktok_max_day: Math.min(10, Math.max(1, Number($("s-tt-max").value) || 3)),
+        tiktok_max_day: Math.min(50, Math.max(1, Number($("s-tt-max").value) || 3)),
         tiktok_privat: $("s-tt-privat").checked,
         untertitel: $("s-tt-ut").checked,
         zensieren: $("s-tt-zensur").checked,

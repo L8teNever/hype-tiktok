@@ -73,7 +73,7 @@
   „Gestaltungshinweise“ in Sonnet- und Opus-Prompts, in den Einstellungen sichtbar/löschbar (`DELETE /api/lehren/{nr}`). Test: `scripts/test/e2e-abnahme.sh`.
 - Einstellung `tiktok_privat` (Standard aus): aus = der TikTok-Knopf postet öffentlich, an = „Nur ich“. `tiktok_auto` bleibt aus.
 - TikTok-API kann nur Entwürfe (inbox, max. 5 ungepostete/24 h), keine Beschreibung. Direkt gepostet wird nur im
-  Browser-Modus (inoffiziell, eigenes Clip-Konto, max. 10/Tag). Regeln dort: Cookie nie loggen/zurückgeben,
+  Browser-Modus (inoffiziell, eigenes Clip-Konto, Grenze = Einstellung `tiktok_max_day`, 1–50, gilt auch für den Knopf). Regeln dort: Cookie nie loggen/zurückgeben,
   bei „privat“ abbrechen statt öffentlich posten, Erfolg nur bei eindeutigem Signal, kein Captcha-Lösen, keine Wiederholungsschleifen.
 - Browser-Modus testen: `node scripts/test/stub-studio.mjs` (Nachbau von TikTok Studio), Skript mit `TT_BASE_URL=http://127.0.0.1:9911`
   und `TT_HEADLESS=1`; Ende-zu-Ende über das Backend: `scripts/test/e2e-web.sh` (braucht Playwright in `/opt/tiktok-web`, ffmpeg).

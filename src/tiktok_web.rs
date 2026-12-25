@@ -17,8 +17,8 @@ use serde_json::{json, Value};
 use crate::twitch::now_unix;
 use crate::App;
 
-/// Obergrenze pro Tag im Browser-Modus (mehr fällt auf)
-pub const MAX_PER_DAY: u32 = 10;
+/// höchste einstellbare Grenze pro Tag im Browser-Modus (`tiktok_max_day`; viele Posts erhöhen das Sperr-Risiko)
+pub const MAX_PER_DAY: u32 = 50;
 
 #[derive(Serialize, Deserialize, Clone, Default)]
 pub struct WebState {
