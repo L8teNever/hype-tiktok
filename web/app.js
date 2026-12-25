@@ -593,7 +593,7 @@ $("settings").oninput = () => { state.settingsDirty = true; };
     try {
       state.data = await api("/settings", { method: "PUT", body: {
         tiktok_auto: $("s-tt-auto").checked,
-        tiktok_max_day: Math.min(50, Math.max(1, Number($("s-tt-max").value) || 3)),
+        tiktok_max_day: Math.min(500, Math.max(1, Number($("s-tt-max").value) || 3)),
         tiktok_privat: $("s-tt-privat").checked,
         untertitel: $("s-tt-ut").checked,
         zensieren: $("s-tt-zensur").checked,

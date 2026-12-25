@@ -18,7 +18,7 @@ use crate::twitch::now_unix;
 use crate::App;
 
 /// höchste einstellbare Grenze pro Tag im Browser-Modus (`tiktok_max_day`; viele Posts erhöhen das Sperr-Risiko)
-pub const MAX_PER_DAY: u32 = 50;
+pub const MAX_PER_DAY: u32 = 500;
 
 #[derive(Serialize, Deserialize, Clone, Default)]
 pub struct WebState {
