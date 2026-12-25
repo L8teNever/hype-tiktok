@@ -244,7 +244,8 @@ function bildName(b) {
 }
 function bildLine(b) {
   if (!b) return "";
-  return `<div class="cut">🎬 ${esc(bildName(b))}${b.plan ? " – " + esc(b.plan) : ""}</div>`;
+  return `<div class="cut">🎬 ${esc(bildName(b))}${b.plan ? " – " + esc(b.plan) : ""}</div>`
+    + (b.hook ? `<div class="cut">💬 „${esc(b.hook)}“</div>` : "");
 }
 
 // ---------- Video-Vorschau (ganzes Video, wie es gepostet würde) ----------
@@ -348,7 +349,7 @@ function openPreview(id) {
   $("pv-text").textContent = web.connected
     ? `${p.text || ""} ${(p.tags || []).map((t) => "#" + t).join(" ")}`
     : "(Ohne Browser-Modus kommt das Video als Entwurf ins Postfach – die Beschreibung schreibst du dann in der App.)";
-  $("pv-plan").innerHTML = `<b>${esc(bildName(b))}</b>${b && b.plan ? "<br>" + esc(b.plan) : ""}`;
+  $("pv-plan").innerHTML = `<b>${esc(bildName(b))}</b>${b && b.plan ? "<br>" + esc(b.plan) : ""}${b && b.hook ? "<br>💬 „" + esc(b.hook) + "“" : ""}`;
   $("pv").classList.remove("hidden");
 }
 // Vorschaubild per fetch: Kopfzeile X-Ausschnitt sagt, ob auf dem Standbild nur der sichtbare Teil (Rest schwarz) gezeigt wird
@@ -447,6 +448,7 @@ function renderTikTok() {
   $("auto-btn").classList.toggle("on", !!s.tiktok_auto);
   $("s-tt-privat").checked = s.tiktok_privat === true;
   $("s-tt-ut").checked = s.untertitel !== false;
+  $("s-tt-hook").checked = s.hook !== false;
   $("s-tt-outro").checked = s.outro !== false;
   $("s-tt-zensur").checked = s.zensieren !== false;
   renderLehren();
@@ -633,7 +635,7 @@ function fillSettings() {
 }
 $("settings").oninput = () => { state.settingsDirty = true; };
 // TikTok-Einstellungen speichern sofort
-["s-tt-auto", "s-tt-max", "s-tt-privat", "s-tt-ut", "s-tt-outro", "s-tt-zensur"].forEach((id) => {
+["s-tt-auto", "s-tt-max", "s-tt-privat", "s-tt-ut", "s-tt-hook", "s-tt-outro", "s-tt-zensur"].forEach((id) => {
   $(id).onchange = async () => {
     try {
       state.data = await api("/settings", { method: "PUT", body: {
@@ -642,6 +644,7 @@ $("settings").oninput = () => { state.settingsDirty = true; };
         tiktok_privat: $("s-tt-privat").checked,
         untertitel: $("s-tt-ut").checked,
         outro: $("s-tt-outro").checked,
+        hook: $("s-tt-hook").checked,
         zensieren: $("s-tt-zensur").checked,
       } });
       $("tt-msg").textContent = "Gespeichert ✓";

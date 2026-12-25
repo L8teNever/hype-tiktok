@@ -5,7 +5,7 @@
 //! Fehlt Whisper oder geht etwas schief → Video ohne Untertitel.
 
 use crate::App;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// höchstens so viele Wörter / Zeichen je Einblendung
 const WORTE_MAX: usize = 3;
@@ -143,18 +143,29 @@ fn ass_zeit(t: f64) -> String {
     format!("{}:{:02}:{:02}.{:02}", cs / 360_000, cs / 6000 % 60, cs / 100 % 60, cs % 100)
 }
 
-/// ASS-Datei (1080×1920, fett, weiß mit schwarzem Rand, mittig über dem Titelblock)
-pub fn ass(einbl: &[(f64, f64, String)]) -> String {
+/// so lange steht der Hook oben im Video (Sekunden ab Start)
+pub const HOOK_S: f64 = 4.0;
+
+/// ASS-Datei (1080×1920): Untertitel fett, weiß mit schwarzem Rand, mittig über dem Titelblock; Hook (schon per
+/// `bild::hook_saeubern` gesäubert) schwarz auf weißem Kasten wie bei TikTok – Lage per `\pos` (`force_style` ändert nur MarginV)
+pub fn ass(einbl: &[(f64, f64, String)], hook: &str, geteilt: bool) -> String {
     let mut s = format!(
         "[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\nWrapStyle: 0\nScaledBorderAndShadow: yes\n\n\
 [V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
-Style: U,DejaVu Sans,74,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,6,2,2,60,60,{},1\n\n\
+Style: U,DejaVu Sans,74,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,6,2,2,60,60,{},1\n\
+Style: H,DejaVu Sans,66,&H00000000,&H00000000,&H00FFFFFF,&H00FFFFFF,-1,0,0,0,100,100,0,0,3,14,0,5,90,90,0,1\n\n\
 [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
         1920 - UNTERKANTE
     );
     for (v, b, t) in einbl {
         // Text ist schon gesäubert (keine { } \ und keine Zeilenumbrüche)
         s.push_str(&format!("Dialogue: 0,{},{},U,,0,0,0,,{}\n", ass_zeit(*v), ass_zeit(*b), t));
+    }
+    if !hook.is_empty() {
+        // geteilt: auf der Naht zwischen Cam (oben 720 px) und Spiel, sonst oben unter TikToks Leiste
+        let pos = if geteilt { "\\an5\\pos(540,720)" } else { "\\an8\\pos(540,230)" };
+        let hook: String = hook.chars().filter(|c| !matches!(c, '{' | '}' | '\\' | '\n' | '\r')).collect();
+        s.push_str(&format!("Dialogue: 1,{},{},H,,0,0,0,,{{{pos}}}{hook}\n", ass_zeit(0.0), ass_zeit(HOOK_S)));
     }
     s
 }
@@ -164,12 +175,11 @@ pub fn pfad_ok(p: &Path) -> bool {
     p.to_str().is_some_and(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "/._-".contains(c)))
 }
 
-/// Ton der Quelle abschreiben und `<out>.ass` schreiben; None = ohne Untertitel
 /// Ergebnis der Spracherkennung fürs Rendern
 #[derive(Debug, Default)]
 pub struct Ton {
-    /// ASS-Datei mit Untertiteln (nur wenn Untertitel an und etwas erkannt)
-    pub ass: Option<PathBuf>,
+    /// Untertitel-Einblendungen (leer = keine; die ASS-Datei schreibt erst `tiktok::render`, zusammen mit dem Hook)
+    pub einbl: Vec<(f64, f64, String)>,
     /// Zeitspannen (Sekunden in der Quelle), die überpiept werden
     pub piep: Vec<(f64, f64)>,
 }
@@ -259,10 +269,6 @@ async fn versuch(app: &App, src: &Path, out: &Path, mit_ut: bool, zensieren: boo
     }
     let wav = out.with_extension("ut.wav");
     let base = out.with_extension("ut");
-    let ass_pfad = out.with_extension("ass");
-    if !pfad_ok(&ass_pfad) {
-        anyhow::bail!("Arbeitsordner hat Sonderzeichen im Pfad");
-    }
     let mut cmd = tokio::process::Command::new(&app.cfg.ffmpeg_bin);
     cmd.args(["-y", "-loglevel", "error", "-i"])
         .arg(src)
@@ -301,9 +307,8 @@ async fn versuch(app: &App, src: &Path, out: &Path, mit_ut: bool, zensieren: boo
         tracing::info!("Untertitel: nichts Gesprochenes erkannt");
         return Ok(ton);
     }
-    tokio::fs::write(&ass_pfad, ass(&einbl)).await?;
     tracing::info!("Untertitel: {} Einblendungen", einbl.len());
-    ton.ass = Some(ass_pfad);
+    ton.einbl = einbl;
     Ok(ton)
 }
 
@@ -350,7 +355,10 @@ mod tests {
             assert!(p[0].1 <= p[1].0 + 1e-9);
         }
         assert!((e[3].1 - 4.9).abs() < 1e-9);
-        let a = ass(&e);
+        let a = ass(&e, "", false);
+        assert!(!a.contains(",H,,"));
+        let h = ass(&e, "Wie {bekommt} man so Angst?", true);
+        assert!(h.contains("Dialogue: 1,0:00:00.00,0:00:04.00,H,,0,0,0,,{\\an5\\pos(540,720)}Wie bekommt man so Angst?\n"));
         assert!(a.contains("Dialogue: 0,0:00:00.00,0:00:01.20,U,,0,0,0,,Wir sind 19.000\n"));
         assert!(!a.contains('{'));
     }

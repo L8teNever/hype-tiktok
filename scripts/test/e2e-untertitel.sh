@@ -29,7 +29,7 @@ else:
     r = {"interessant": True, "score": 9, "grund": "Sturz im Spiel", "tiktok_idee": "Er fällt. Schon wieder 💀 #xqc",
          "nacktheit": False, "mehr_sehen": False,
          "bild": {"layout": "geteilt", "x": 60, "y": 50, "zoom": 1, "cam": {"x": 0, "y": 0, "b": 22, "h": 30},
-                  "text": "Er fällt 🔥 schon wieder #fyp", "plan": "Facecam oben, Sturz darunter", "untertitel_im_bild": __UT__}}
+                  "text": "Er fällt 🔥 schon wieder #fyp", "plan": "Facecam oben, Sturz darunter", "untertitel_im_bild": __UT__, "hook": "Wie bekommt man so {Angst}? 💀"}}
 print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": json.dumps(r)}))
 EOF
 # Twitch-Stub: Token, Nutzer, ein frischer Clip

@@ -70,11 +70,14 @@ pub struct Bild {
     /// Stream hat schon eigene, eingebrannte Untertitel → unsere weglassen (sonst doppelt)
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub untertitel_im_bild: bool,
+    /// Hook-Text, der am Anfang oben im Video steht (Modelltext, nur über `hook_saeubern`)
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub hook: String,
 }
 
 impl Default for Bild {
     fn default() -> Self {
-        Bild { layout: Layout::Ganz, x: 0.5, y: 0.5, zoom: 1.0, cam: None, plan: String::new(), untertitel_im_bild: false }
+        Bild { layout: Layout::Ganz, x: 0.5, y: 0.5, zoom: 1.0, cam: None, plan: String::new(), untertitel_im_bild: false, hook: String::new() }
     }
 }
 
@@ -93,10 +96,13 @@ eng um die Facecam (ohne Overlay-Rahmen, Chat oder Spielbild daneben). Nicht bei
 die Facecam nur zeitweise da ist. \
 \"untertitel_im_bild\" = true, wenn der Streamer schon eigene Untertitel/Live-Captions ins Bild eingeblendet hat \
 (gesprochener Text als Schrift, meist unten) – dann blenden wir keine zweiten ein; sonst false. \
+\"hook\" = kurzer Text, der in den ersten Sekunden groß oben im Video steht und zum Weiterschauen bringt \
+(max. 6 Wörter, Sprache des Streams, locker wie auf TikTok, z. B. \"Eli hat sich eingeschissen\", \"Wie bekommt man so Angst?\", \
+\"Er hat es nicht kommen sehen\"). Neugierig machen, nicht die Pointe verraten, keine Hashtags, keine Emojis, kein reiner Clip-Titel. \
 \"plan\" = 1 Satz, was man sieht und warum so.";
 
 pub const FORMAT: &str = "\"bild\": {\"layout\": \"ganz\"|\"zoom\"|\"geteilt\", \"x\": 0-100, \"y\": 0-100, \"zoom\": 1-3.5, \
-\"cam\": {\"x\": 0-100, \"y\": 0-100, \"b\": 0-100, \"h\": 0-100} (nur bei geteilt), \"untertitel_im_bild\": true|false, \"plan\": \"…\"}";
+\"cam\": {\"x\": 0-100, \"y\": 0-100, \"b\": 0-100, \"h\": 0-100} (nur bei geteilt), \"untertitel_im_bild\": true|false, \"hook\": \"…\", \"plan\": \"…\"}";
 
 fn num(v: &Value) -> Option<f64> {
     v.as_f64().filter(|n| n.is_finite())
@@ -142,8 +148,37 @@ pub fn parse(raw: &Value) -> Option<Bild> {
     }
     // nur echtes true zählt
     out.untertitel_im_bild = b["untertitel_im_bild"].as_bool() == Some(true);
+    out.hook = hook_saeubern(b["hook"].as_str().unwrap_or(""));
     out.plan = b["plan"].as_str().unwrap_or("").chars().filter(|c| !c.is_control()).take(300).collect::<String>().trim().to_string();
     Some(out)
+}
+
+/// höchstens so viele Zeichen Hook (passt in 2 Zeilen)
+pub const HOOK_MAX: usize = 48;
+
+/// Hook-Text ist Modelltext → nur Buchstaben, Ziffern, Leerzeichen und harmlose Satzzeichen (nichts, was ASS/ffmpeg
+/// deutet: keine { } \ ; Emojis fehlen in der Schrift), eine Zeile, am Wortende gekürzt
+pub fn hook_saeubern(roh: &str) -> String {
+    let t: String = roh
+        .chars()
+        .map(|c| if c.is_alphanumeric() || " .,!?'-:%&+…".contains(c) { c } else if c.is_whitespace() { ' ' } else { '\u{0}' })
+        .filter(|c| *c != '\u{0}')
+        .collect();
+    let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+    if t.chars().count() <= HOOK_MAX {
+        return t.trim_matches(|c: char| c == '-' || c == ':' || c == ',').trim().to_string();
+    }
+    let mut out = String::new();
+    for w in t.split(' ') {
+        if out.chars().count() + w.chars().count() + 1 > HOOK_MAX {
+            break;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(w);
+    }
+    out.trim_end_matches(|c: char| c == '-' || c == ':' || c == ',').to_string()
 }
 
 fn f(n: f64) -> String {
@@ -570,6 +605,11 @@ mod tests {
         assert!(parse(&json!({"bild": {"untertitel_im_bild": true}})).unwrap().untertitel_im_bild);
         assert!(!parse(&json!({"bild": {"untertitel_im_bild": "true"}})).unwrap().untertitel_im_bild);
         assert!(!parse(&json!({"bild": {}})).unwrap().untertitel_im_bild);
+        // Hook: Modelltext gesäubert
+        assert_eq!(parse(&json!({"bild": {"hook": "Eli hat sich {\\an8}eingeschissen 💀\n#fail"}})).unwrap().hook, "Eli hat sich an8eingeschissen fail");
+        assert_eq!(parse(&json!({"bild": {"hook": 5}})).unwrap().hook, "");
+        let lang = hook_saeubern("Wie bekommt man bitte so dermaßen Angst vor einem kleinen Geräusch im Keller");
+        assert!(lang.chars().count() <= HOOK_MAX && lang.starts_with("Wie bekommt") && !lang.ends_with(' '));
     }
 
     #[test]

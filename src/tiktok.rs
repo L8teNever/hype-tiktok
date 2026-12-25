@@ -441,7 +441,6 @@ async fn process(app: &App, clip: &crate::twitch::Clip, auto: bool) -> anyhow::R
             // Auto-Modus: Opus schaut sich das fertige Video an, bevor es rausgeht (abgelehnt ist kein Fehler)
             let q = fetch_source(app, clip, &src, &out, &report).await?;
             let ergebnis = endkontrolle(app, clip, &src, &out, &q, &report).await;
-            q.aufraeumen().await;
             if let Some(grund) = ergebnis? {
                 return Ok(("abgelehnt".to_string(), format!("Endkontrolle: {grund}")));
             }
@@ -468,18 +467,10 @@ async fn process(app: &App, clip: &crate::twitch::Clip, auto: bool) -> anyhow::R
     res
 }
 
-/// geladene Quelle: Ausschnitt (fast schwarzes Bild), Untertitel-Datei und Piep-Stellen – für einen oder mehrere Renderläufe
+/// geladene Quelle: Ausschnitt (fast schwarzes Bild), Untertitel und Piep-Stellen – für einen oder mehrere Renderläufe
 pub struct Quelle {
     pub aus: Option<crate::bild::Ausschnitt>,
     pub ton: crate::untertitel::Ton,
-}
-
-impl Quelle {
-    pub async fn aufraeumen(self) {
-        if let Some(p) = self.ton.ass {
-            let _ = tokio::fs::remove_file(p).await;
-        }
-    }
 }
 
 fn bild_von(app: &App, clip_id: &str) -> crate::bild::Bild {
@@ -499,7 +490,6 @@ pub async fn fetch_and_render(
     let q = fetch_source(app, clip, src, out, report).await?;
     report("schneidet", "wird ins Hochformat gebracht");
     let res = render(app, src, out, &clip.broadcaster_name, &bild_von(app, &clip.id), &q).await;
-    q.aufraeumen().await;
     res
 }
 
@@ -570,6 +560,10 @@ async fn endkontrolle(
         }
         let Some(mut neu) = u.bild else { return Ok(Some(u.grund)) };
         // Plan setzen, wenn Opus keinen mitschickt
+        // Hook behalten, wenn Opus nur das Layout ändert
+        if neu.hook.is_empty() {
+            neu.hook = bild.hook.clone();
+        }
         if neu.plan.is_empty() {
             neu.plan = format!("von der Endkontrolle geändert: {}", u.grund.chars().take(200).collect::<String>());
         }
@@ -653,8 +647,38 @@ async fn render(
     bild: &crate::bild::Bild,
     q: &Quelle,
 ) -> anyhow::Result<()> {
-    // eigene Untertitel im Stream → unsere weglassen (Piepen bleibt)
-    let ass = if bild.untertitel_im_bild { None } else { q.ton.ass.as_deref() };
+    // eigene Untertitel im Stream → unsere weglassen (Piepen bleibt); Hook oben am Anfang, wenn eingeschaltet
+    let einbl: &[(f64, f64, String)] = if bild.untertitel_im_bild { &[] } else { &q.ton.einbl };
+    let hook = if app.state.lock().unwrap().settings.hook { bild.hook.as_str() } else { "" };
+    let ass_pfad = out.with_extension("ass");
+    let ass = if (einbl.is_empty() && hook.is_empty()) || !crate::untertitel::pfad_ok(&ass_pfad) {
+        None
+    } else {
+        let text = crate::untertitel::ass(einbl, hook, bild.layout == crate::bild::Layout::Geteilt);
+        match tokio::fs::write(&ass_pfad, text).await {
+            Ok(()) => Some(ass_pfad.as_path()),
+            Err(e) => {
+                tracing::warn!("Untertitel-Datei nicht schreibbar: {e}");
+                None
+            }
+        }
+    };
+    let res = render_mit(app, src, out, channel, bild, q, ass).await;
+    if ass.is_some() {
+        let _ = tokio::fs::remove_file(&ass_pfad).await;
+    }
+    res
+}
+
+async fn render_mit(
+    app: &App,
+    src: &FsPath,
+    out: &FsPath,
+    channel: &str,
+    bild: &crate::bild::Bild,
+    q: &Quelle,
+    ass: Option<&FsPath>,
+) -> anyhow::Result<()> {
     let outro = outro(app).await;
     let src_ton = crate::video::has_audio(src).await;
     let outro_ton = match &outro {
