@@ -409,7 +409,11 @@ async fn process(app: &App, clip: &crate::twitch::Clip) -> anyhow::Result<(Strin
             download_clip(app, &clip.url, &src).await?;
         }
         set_job(app, &clip.id, "schneidet", "wird ins Hochformat gebracht");
-        render(app, &src, &out, &clip.broadcaster_name).await?;
+        let bild = {
+            let st = app.state.lock().unwrap();
+            st.hits.iter().find(|h| h.clip.id == clip.id).and_then(|h| h.stage2.as_ref()).and_then(|v| v.bild.clone()).unwrap_or_default()
+        };
+        render(app, &src, &out, &clip.broadcaster_name, &bild).await?;
         if crate::tiktok_web::connected(app) {
             let (idee, privat) = {
                 let st = app.state.lock().unwrap();
@@ -479,34 +483,21 @@ pub async fn download_vod(app: &App, video_id: &str, from: f64, to: f64, dest: &
     Ok(())
 }
 
-/// ffmpeg-Filter: unscharfer, abgedunkelter Hintergrund + Clip in voller Breite mittig, oben der Kanalname
-pub fn filter(channel: &str, font: Option<&str>) -> String {
-    let mut f = String::from(
-        "[0:v]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=8:2,eq=brightness=-0.12,scale=1080:1920,setsar=1[bg];\
-[0:v]scale=1080:-2,setsar=1[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2",
-    );
-    let name: String = channel.chars().filter(|c| c.is_alphanumeric() || *c == '_').take(40).collect();
-    if let (Some(font), false) = (font, name.is_empty()) {
-        f.push_str(&format!(
-            ",drawtext=fontfile={font}:text='twitch.tv/{name}':fontcolor=white:fontsize=46:borderw=3:bordercolor=black@0.7:x=(w-text_w)/2:y=h*0.17"
-        ));
-    }
-    f.push_str(",format=yuv420p[v]");
-    f
-}
-
-const FONT: &str = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf";
-
-async fn render(app: &App, src: &FsPath, out: &FsPath, channel: &str) -> anyhow::Result<()> {
-    let font = FsPath::new(FONT).exists().then_some(FONT);
+/// Hochformat 1080×1920 nach Sonnets Bildaufteilung (gleicher Filter wie die Vorschau)
+async fn render(app: &App, src: &FsPath, out: &FsPath, channel: &str, bild: &crate::bild::Bild) -> anyhow::Result<()> {
+    let files = crate::bild::write_text_files(bild, out).await?;
     let mut cmd = tokio::process::Command::new(&app.cfg.ffmpeg_bin);
     cmd.args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
         .arg(src)
-        .args(["-filter_complex", &filter(channel, font), "-map", "[v]", "-map", "0:a?"])
+        .args(["-filter_complex", &crate::bild::filter(bild, channel, crate::bild::font(), &files), "-map", "[v]", "-map", "0:a?"])
         .args(["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-r", "30", "-c:a", "aac", "-b:a", "160k", "-ar", "44100"])
         .args(["-movflags", "+faststart", "-t", "180"])
         .arg(out);
-    run_cmd(cmd, "ffmpeg", 900).await
+    let res = run_cmd(cmd, "ffmpeg", 900).await;
+    for p in files {
+        let _ = tokio::fs::remove_file(p).await;
+    }
+    res
 }
 
 /// Größen für den Chunk-Upload: (chunk_size, Anzahl) – der Rest kommt in den letzten Chunk
@@ -610,12 +601,5 @@ mod tests {
         // letzter Chunk ≥ 5 MB und ≤ 128 MB
         let last = size - c * (n - 1);
         assert!(last >= MIN_CHUNK && last <= 2 * MAX_CHUNK);
-    }
-
-    #[test]
-    fn filter_ohne_sonderzeichen() {
-        let f = filter("pa'pa:platte", Some(FONT));
-        assert!(f.contains("twitch.tv/papaplatte"));
-        assert!(!filter("x", None).contains("drawtext"));
     }
 }

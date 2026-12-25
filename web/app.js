@@ -187,10 +187,12 @@ function renderHits() {
         <div class="why">${esc(v2.grund)}${v2.gesehen ? ` <span class="seen" title="Das hat Sonnet vom Clip gesehen">👁 ${esc(v2.gesehen)}</span>` : ""}</div>
         ${v2.tiktok_idee ? `<div class="idea">💡 ${esc(v2.tiktok_idee)}</div>` : ""}
         ${cutLine(v2.schnitt)}
+        ${bildLine(v2.bild)}
         ${ttLine(h)}
         <div class="foot">
           <span class="pre" title="Vorfilter">Vorfilter: ${esc(v1.grund)}</span>
           <span class="btns">
+            <button class="ghost small" data-pv="${esc(c.id)}">📱 Vorschau</button>
             ${ttButton(h)}
             <button class="ghost small" data-del="${esc(c.id)}">Entfernen</button>
           </span>
@@ -213,6 +215,39 @@ function cutLine(c) {
     <a href="https://www.twitch.tv/videos/${c.video_id}?t=${ts}" target="_blank" rel="noopener">im VOD ansehen</a></div>`;
 }
 
+// Sonnets Bildaufteilung fürs Hochformat
+const LAYOUT = { ganz: "Ganzes Bild", zoom: "Zoom", geteilt: "Facecam oben, Spiel unten" };
+function bildName(b) {
+  if (!b) return "Ganzes Bild (Standard)";
+  return (LAYOUT[b.layout] || b.layout) + (b.layout === "zoom" ? ` ${Number(b.zoom).toFixed(1)}×` : "");
+}
+function bildLine(b) {
+  if (!b) return "";
+  return `<div class="cut">🎬 ${esc(bildName(b))}${b.plan ? " – " + esc(b.plan) : ""}</div>`;
+}
+
+function openPreview(id) {
+  const h = (state.data.hits || []).find((x) => x.clip.id === id);
+  if (!h) return;
+  const b = (h.stage2 || {}).bild, tt = state.data.tiktok || {}, web = tt.web || {};
+  $("pv-load").textContent = "Vorschau wird erstellt …";
+  $("pv-load").classList.remove("hidden");
+  $("pv-img").classList.add("hidden");
+  $("pv-img").onload = () => { $("pv-load").classList.add("hidden"); $("pv-img").classList.remove("hidden"); };
+  $("pv-img").onerror = () => { $("pv-load").textContent = "Keine Vorschau möglich (kein Bild vom Clip)."; };
+  $("pv-img").src = `/api/hits/${encodeURIComponent(id)}/preview?t=${Date.now()}`;
+  $("pv-user").textContent = "@" + (web.user || "dein-clip-konto");
+  const p = h.post || {};
+  $("pv-text").textContent = web.connected
+    ? `${p.text || ""} ${(p.tags || []).map((t) => "#" + t).join(" ")}`
+    : "(Ohne Browser-Modus kommt das Video als Entwurf ins Postfach – die Beschreibung schreibst du dann in der App.)";
+  $("pv-plan").innerHTML = `<b>${esc(bildName(b))}</b>${b && b.plan ? "<br>" + esc(b.plan) : ""}${b && b.text ? `<br>Text im Video: „${esc(b.text.replace(/\n/g, " "))}“` : ""}`;
+  $("pv").classList.remove("hidden");
+}
+$("pv-close").onclick = () => $("pv").classList.add("hidden");
+$("pv").onclick = (e) => { if (e.target.id === "pv") $("pv").classList.add("hidden"); };
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") $("pv").classList.add("hidden"); });
+
 function ttLine(h) {
   const j = h.tiktok;
   if (!j) return "";
@@ -230,6 +265,7 @@ function ttButton(h) {
 
 $("hits").onclick = async (e) => {
   const d = e.target.dataset || {};
+  if (d.pv) return openPreview(d.pv);
   if (d.tt) {
     e.target.disabled = true;
     try { await api(`/hits/${encodeURIComponent(d.tt)}/tiktok`, { method: "POST" }); }

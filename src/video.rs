@@ -77,6 +77,10 @@ pub async fn inspect(app: &App, clip: &Clip, dir: &Path) -> Seen {
                 }
                 Err(e) => seen.problems.push(format!("Bildtafel: {e}")),
             }
+            // Standbild aus der Clip-Mitte für die Hochformat-Vorschau (nicht fatal)
+            if let Err(e) = still(app, &src, &dir.join(STILL), clip.duration / 2.0).await {
+                seen.problems.push(format!("Standbild: {e}"));
+            }
             match transcribe(app, &src, dir, 180, false).await {
                 Ok(t) => seen.transcript = Some(t),
                 Err(e) => seen.problems.push(format!("Ton: {e}")),
@@ -165,6 +169,19 @@ async fn contact_sheet(app: &App, src: &Path, dest: &Path, duration: f64, n: u32
         anyhow::bail!("keine Bildtafel geschrieben");
     }
     Ok(())
+}
+
+/// Dateiname des Standbilds im Prüf-Ordner (wird bei Treffern für die Vorschau übernommen)
+pub const STILL: &str = "standbild.jpg";
+
+async fn still(app: &App, src: &Path, dest: &Path, at: f64) -> anyhow::Result<()> {
+    let at = if at.is_finite() && at > 0.0 { at } else { 0.0 };
+    let mut cmd = tokio::process::Command::new(&app.cfg.ffmpeg_bin);
+    cmd.args(["-y", "-loglevel", "error", "-ss", &format!("{at:.2}"), "-i"])
+        .arg(src)
+        .args(["-frames:v", "1", "-q:v", "3"])
+        .arg(dest);
+    crate::tiktok::run_cmd(cmd, "ffmpeg (Standbild)", 60).await
 }
 
 /// Länge einer Videodatei per ffprobe (liegt beim ffmpeg-Paket dabei)

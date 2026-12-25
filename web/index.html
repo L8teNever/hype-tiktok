@@ -169,6 +169,29 @@
     </main>
   </section>
 
+  <!-- Vorschau: so sähe das TikTok aus -->
+  <div id="pv" class="pv hidden" role="dialog" aria-modal="true" aria-label="TikTok-Vorschau">
+    <div class="pv-box">
+      <div class="phone">
+        <img id="pv-img" alt="Vorschau im Hochformat">
+        <div id="pv-load" class="pv-load">Vorschau wird erstellt …</div>
+        <div class="pv-top">Folge ich&nbsp;&nbsp;<b>Für dich</b></div>
+        <div class="pv-side"><span>❤️<small>0</small></span><span>💬<small>0</small></span><span>🔖<small>0</small></span><span>↪️<small>Teilen</small></span></div>
+        <div class="pv-cap">
+          <b id="pv-user"></b>
+          <div id="pv-text"></div>
+          <div class="pv-music">♫ Originalton</div>
+        </div>
+      </div>
+      <div class="pv-info">
+        <h3>So würde es aussehen</h3>
+        <div id="pv-plan"></div>
+        <p class="muted small">Standbild aus dem Clip mit genau der Aufteilung, die beim Posten genommen wird. Die Einstellung gilt für den ganzen Clip.</p>
+        <button id="pv-close" class="ghost">Schließen</button>
+      </div>
+    </div>
+  </div>
+
   <script src="/app.js"></script>
 </body>
 </html>

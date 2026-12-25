@@ -5,10 +5,16 @@ Twitch-Clip-Scout mit Claude. Ein Rust-Backend mit Weboberfläche, das als ein D
 1. Es fragt regelmäßig die **neuen Clips** deiner Twitch-Kanäle ab (Twitch Helix API).
 2. **Claude Haiku** sortiert alle neuen Clips eines Durchlaufs in einem Aufruf vor („könnte interessant sein?“).
 3. Für jeden Kandidaten schaut **Claude Sonnet** genauer hin (Metadaten + der Clip selbst: 9 Standbilder über die ganze Länge und der Ton als Text) und schlägt eine TikTok-Hook vor.
+   Zeigt der Clip Nacktheit oder sexuelle Inhalte (auch bei Spielfiguren), wird er immer aussortiert – das verstößt gegen die TikTok-Richtlinien.
+   Sonnet legt auch fest, wie der Clip ins Hochformat kommt (ganzes Bild, Zoom auf das Wichtige oder Facecam oben/Spiel unten, optional Text im Video).
+   Mit „📱 Vorschau“ siehst du auf der Seite, wie das TikTok aussähe.
 4. Sagen **beide Ja**, erscheint der Clip mit Link auf der Seite.
 5. Optional: Mit verbundenem **TikTok-Konto** wird der Clip heruntergeladen (yt-dlp), mit ffmpeg ins Hochformat
    (1080×1920, unscharfer Hintergrund, „twitch.tv/kanal“) gebracht und zu TikTok hochgeladen – per Knopf oder automatisch.
    Standardweg ist der **Browser-Modus** (direkt posten mit Beschreibung), alternativ die offizielle API (nur Entwürfe).
+   Hängt der Browser-Upload (z. B. ein neues TikTok-Hinweisfenster liegt über dem Formular oder ein Knopf sitzt woanders),
+   schaut sich **Sonnet einen Screenshot** an und wählt, was weggeklickt wird. Posten, Sichtbarkeit und Löschen darf es
+   dabei nie anklicken; „Nur ich“ wird vor dem Posten erneut geprüft. Was Sonnet geklickt hat, steht beim Treffer.
 
 Claude läuft über die **Claude-Code-CLI im Container** – du meldest dich auf der Seite per Link mit deinem
 Claude-Abo (Pro/Max) an, es wird kein API-Key gebraucht.

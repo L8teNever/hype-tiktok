@@ -5,6 +5,7 @@
 //! Ablauf: Twitch pollen → Haiku sortiert neue Clips vor → Sonnet prüft → Treffer erscheinen auf der Seite.
 
 mod auth;
+mod bild;
 mod claude;
 mod config;
 mod login;
@@ -81,6 +82,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/poll", post(pipeline::poll_now))
         .route("/hits/{id}", delete(pipeline::delete_hit))
         .route("/hits/{id}/tiktok", post(tiktok::queue_hit))
+        .route("/hits/{id}/preview", get(bild::preview))
         .route("/tiktok/status", get(tiktok::status))
         .route("/tiktok/login", get(tiktok::login))
         .route("/tiktok/callback", get(tiktok::callback))

@@ -184,6 +184,157 @@ async function dismissPopups(page) {
   }
 }
 
+// ---------- Sonnet-Hilfe, wenn ein Schritt hängt ----------
+// Nur mit TT_HILFE_DIR (setzt das Backend beim Upload): Screenshot dorthin, Liste klickbarer Elemente als
+// {"hilfe": …}-Zeile auf stdout, Antwort {"klick": nr|null, "grund": "…"} als Zeile auf stdin.
+// Sonnet darf nur VORBEREITEN (Hinweis schließen o. Ä.) – danach läuft der normale Schritt noch einmal und prüft selbst.
+// Gesperrt: Posten, Sichtbarkeit, Datei, Löschen/Verwerfen, Abmelden, Links, Einschalten. Captcha → kein Eingriff.
+
+const HILFE_DIR = process.env.TT_HILFE_DIR || "";
+const MAX_HILFE = 3;
+const hilfeLog = [];
+// Knopftexte, die nie per Hilfe geklickt werden (Teilstring, ohne \b – sonst greifen Umlaute nicht)
+const GESPERRT = /(post|publish|veröffentlich|everyone|public|öffentlich|friends|freunde|only me|nur ich|privat|discard|verwerf|delete|lösch|remove|entfern|leave|verlass|log ?out|abmeld|sign ?out|replace|ersetz|schedule|zeitplan|captcha|verif|turn on|einschalt|aktivier|enable|upload|hochlad|edit video|bearbeit|draft|entwurf|save|speicher)/i;
+
+let stdinLines = null;
+function nextLine(ms) {
+  if (!stdinLines) {
+    stdinLines = { buf: "", queue: [], waiters: [], ended: false };
+    const s = stdinLines;
+    process.stdin.setEncoding("utf8");
+    process.stdin.on("data", (d) => {
+      s.buf += d;
+      let i;
+      while ((i = s.buf.indexOf("\n")) >= 0) {
+        const line = s.buf.slice(0, i);
+        s.buf = s.buf.slice(i + 1);
+        const w = s.waiters.shift();
+        if (w) w(line);
+        else s.queue.push(line);
+      }
+    });
+    process.stdin.on("end", () => {
+      s.ended = true;
+      for (const w of s.waiters.splice(0)) w(null);
+    });
+    process.stdin.on("error", () => {});
+  }
+  const s = stdinLines;
+  if (s.queue.length) return Promise.resolve(s.queue.shift());
+  if (s.ended) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    let done = false;
+    const w = (l) => { if (!done) { done = true; clearTimeout(t); resolve(l); } };
+    const t = setTimeout(() => { done = true; s.waiters = s.waiters.filter((x) => x !== w); resolve(null); }, ms);
+    s.waiters.push(w);
+  });
+}
+
+/// Klickbare, sichtbare Elemente in allen Frames nummerieren (data-hilfe-nr); Gesperrtes kommt gar nicht erst in die Liste
+async function collectClickables(page) {
+  // Sichtbarkeitsbereich sperren (dort entscheidet nur setVisibility)
+  const box = await visBox(page, 0);
+  if (box) await box.evaluate((el) => el.setAttribute("data-hilfe-sperre", "1")).catch(() => {});
+  // ebenso die Knopfleiste um „Posten“ (dort liegen „Save draft“, „Discard“ …)
+  const post = await find(page, POST_BTN);
+  if (post) await post.evaluate((el) => (el.parentElement || el).setAttribute("data-hilfe-sperre", "1")).catch(() => {});
+  const list = [];
+  let nr = 1;
+  for (const f of page.frames()) {
+    const part = await f
+      .evaluate(
+        ({ start, gesperrt }) => {
+          const re = new RegExp(gesperrt, "i");
+          document.querySelectorAll("[data-hilfe-nr]").forEach((e) => e.removeAttribute("data-hilfe-nr"));
+          // keine Schalter/Tabs/Checkboxen: oft ohne Text (Sperrliste greift nicht) und räumen nie etwas weg
+          const sel = "button, [role='button'], [role='menuitem'], [aria-label*='close' i], [aria-label*='schließen' i], [class*='close' i]";
+          const cand = [];
+          for (const el of document.querySelectorAll(sel)) {
+            if (cand.length >= 300) break;
+            const r = el.getBoundingClientRect();
+            const st = getComputedStyle(el);
+            if (r.width < 4 || r.height < 4 || st.visibility === "hidden" || st.display === "none" || Number(st.opacity) === 0) continue;
+            if (r.bottom < 0 || r.right < 0 || r.top > innerHeight || r.left > innerWidth) continue;
+            if (el.closest("a[href], [data-hilfe-sperre], [data-e2e='post_video_button'], [role='listbox'], [role='option'], select, [contenteditable='true'], [class*='captcha' i], [id*='captcha' i]")) continue;
+            if (el.matches("input[type='file']") || el.querySelector("input[type='file'], [data-e2e='post_video_button']")) continue;
+            // sichtbarer Text, dazu aria-label/title (Symbolknöpfe wie „✕“ sind sonst nicht unterscheidbar)
+            const inner = (el.innerText || "").replace(/\s+/g, " ").trim();
+            const label = (el.getAttribute("aria-label") || el.getAttribute("title") || "").replace(/\s+/g, " ").trim();
+            const text = (inner && label && label !== inner ? `${inner} [${label}]` : inner || label).slice(0, 80);
+            if (re.test(text)) continue;
+            // liegt es oben (nicht verdeckt)?
+            const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+            const oben = !!top && (top === el || el.contains(top));
+            // umgebender Hinweis-/Dialogtext als Kontext
+            const dlg = el.closest("[role='dialog'], [role='alertdialog'], [class*='modal' i], [class*='popup' i], [class*='popover' i], [class*='tooltip' i], [class*='guide' i]");
+            const kontext = dlg ? (dlg.innerText || "").replace(/\s+/g, " ").trim().slice(0, 160) : "";
+            cand.push({ el, text, oben, dialog: !!dlg, rolle: el.getAttribute("role") || el.tagName.toLowerCase(),
+              box: { x: Math.round(r.left), y: Math.round(r.top), b: Math.round(r.width), h: Math.round(r.height) }, kontext });
+          }
+          // Hinweisfenster hängen meist am Ende der Seite → erst sortieren (oben, im Dialog), dann kürzen und nummerieren
+          cand.sort((a, b) => Number(b.oben) * 2 + Number(b.dialog) - (Number(a.oben) * 2 + Number(a.dialog)));
+          const out = [];
+          let n = start;
+          for (const c of cand.slice(0, 40)) {
+            c.el.setAttribute("data-hilfe-nr", String(n));
+            out.push({ nr: n++, text: c.text, rolle: c.rolle, oben: c.oben, kontext: c.kontext, box: c.box });
+          }
+          return out;
+        },
+        { start: nr, gesperrt: GESPERRT.source },
+      )
+      .catch(() => []);
+    list.push(...part);
+    nr += part.length;
+  }
+  // oben liegende zuerst (über alle Frames)
+  return list.sort((a, b) => Number(b.oben) - Number(a.oben)).slice(0, 40);
+}
+
+/// Sonnet einmal fragen und ggf. klicken → true, wenn geklickt wurde
+async function askHelp(page, step, ziel, err) {
+  if (!HILFE_DIR || hilfeLog.length >= MAX_HILFE) return false;
+  if (await captcha(page)) return false;
+  const elemente = await collectClickables(page);
+  if (!elemente.length) return false;
+  await page.screenshot({ path: `${HILFE_DIR}/seite.png` }).catch(() => {});
+  out({ hilfe: { schritt: step, ziel, fehler: String(err.message || err).slice(0, 300), bild: "seite.png", elemente } });
+  const line = await nextLine(150000);
+  let ans = null;
+  try { ans = JSON.parse(line || "null"); } catch { ans = null; }
+  const n = Number(ans?.klick);
+  const el = elemente.find((e) => e.nr === n);
+  if (!el) return false;
+  // erneut prüfen, bevor geklickt wird
+  if (GESPERRT.test(el.text)) return false;
+  let target = null;
+  for (const f of page.frames()) {
+    const l = f.locator(`[data-hilfe-nr="${n}"]`);
+    if (await l.count().catch(() => 0)) { target = l.first(); break; }
+  }
+  if (!target) return false;
+  const ok = await target.click({ timeout: 5000 }).then(() => true, () => false);
+  hilfeLog.push({ schritt: step, knopf: el.text || el.rolle, grund: String(ans.grund || "").slice(0, 160), ok });
+  await sleep(1000);
+  if (!/\/tiktokstudio\/upload/.test(page.url())) {
+    throw new Fehler("hilfe", "Nach dem Hilfe-Klick ist die Upload-Seite weg – abgebrochen.");
+  }
+  return ok;
+}
+
+/// Schritt ausführen; hängt er, darf Sonnet bis zu zweimal etwas aus dem Weg klicken, danach läuft der Schritt erneut
+async function withHelp(page, step, ziel, fn) {
+  for (let round = 0; ; round++) {
+    try {
+      return await fn();
+    } catch (e) {
+      // der neueste Fehler zählt (z. B. „nicht mehr auf Nur ich“ nach einem Hilfe-Klick)
+      if (["captcha", "nicht_angemeldet", "hilfe"].includes(e.code) || round >= 2) throw e;
+      if (!(await askHelp(page, step, ziel, e).catch((x) => { if (x.code === "hilfe") throw x; return false; }))) throw e;
+    }
+  }
+}
+
 async function gotoStudio(page) {
   await page.goto(STUDIO, { waitUntil: "domcontentloaded", timeout: 60000 });
   await sleep(4000);
@@ -279,37 +430,55 @@ async function setCaption(page, caption, tags) {
 const ONLY_ME = /^(Only me|Only you|Nur ich|Nur du|Privat|Private)$/i;
 const EVERYONE = /^(Everyone|Public|Alle|Öffentlich|Jeder)$/i;
 
+/// Bereich „Wer kann das sehen“ (Label → nächster Vorfahr mit Auswahl)
+async function visBox(page, ms) {
+  const finders = [(f) => f.getByText(/Who can (watch|view|see) this (video|post)|Wer kann (dieses Video|diesen Beitrag) (ansehen|sehen)/i)];
+  const label = ms ? await waitFind(page, finders, ms) : await find(page, finders);
+  if (!label) return null;
+  return label.locator("xpath=ancestor::*[.//*[@role='combobox'] or .//button or .//select][1]");
+}
+
+/// Auslöser des eigenen Dropdowns (nicht das Beschreibungsfeld, das ebenfalls role=combobox haben kann)
+const visTrigger = (box) => box.locator("[role='combobox']:not([contenteditable]), button:not([contenteditable])").first();
+
+/// aktuell gewählte Sichtbarkeit (nur die gewählte Option – innerText der Box enthielte alle)
+async function currentVis(box) {
+  const select = box.locator("select");
+  if (await select.count()) return select.first().evaluate((s) => (s.options[s.selectedIndex] || {}).text || "").catch(() => "");
+  return visTrigger(box).innerText().catch(() => "");
+}
+
+/// Steht es wirklich auf „Nur ich“? Sonst abbrechen – direkt vor dem Posten noch einmal (auch nach Hilfe-Klicks)
+async function checkOnlyMe(page, ms = 5000) {
+  const box = await visBox(page, ms);
+  if (!box) throw new Fehler("sichtbarkeit", "Einstellung „Wer kann das sehen“ nicht gefunden – privat posten nicht sicher möglich, abgebrochen.");
+  const txt = String(await currentVis(box)).trim();
+  if (!txt.split("\n").some((l) => ONLY_ME.test(l.trim()))) {
+    throw new Fehler("sichtbarkeit", "Konnte nicht auf „Nur ich“ stellen – abgebrochen, damit nichts öffentlich gepostet wird.");
+  }
+}
+
 /// Sichtbarkeit einstellen. Bei „privat“ wird abgebrochen, wenn es nicht sicher klappt – lieber kein Post als ein öffentlicher.
 async function setVisibility(page, privat) {
-  const label = await waitFind(page, [(f) => f.getByText(/Who can (watch|view|see) this (video|post)|Wer kann (dieses Video|diesen Beitrag) (ansehen|sehen)/i)], 15000);
-  if (!label) {
+  const box = await visBox(page, 15000);
+  if (!box) {
     if (privat) throw new Fehler("sichtbarkeit", "Einstellung „Wer kann das sehen“ nicht gefunden – privat posten nicht sicher möglich, abgebrochen.");
     return;
   }
-  const box = label.locator("xpath=ancestor::*[.//*[@role='combobox'] or .//button or .//select][1]");
   const want = privat ? ONLY_ME : EVERYONE;
   const select = box.locator("select");
-  let current;
   if (await select.count()) {
     const opts = await select.first().locator("option").allInnerTexts();
     const pick = opts.find((o) => want.test(o.trim()));
     if (pick) await select.first().selectOption({ label: pick });
-    await sleep(800);
-    // nur die gewählte Option zählt (innerText der Box enthielte alle Optionen)
-    current = async () => select.first().evaluate((s) => (s.options[s.selectedIndex] || {}).text || "").catch(() => "");
   } else {
-    // nicht das Beschreibungsfeld erwischen (kann ebenfalls role=combobox haben)
-    const trigger = box.locator("[role='combobox']:not([contenteditable]), button:not([contenteditable])").first();
+    const trigger = visTrigger(box);
     await trigger.click({ timeout: 5000 }).catch(() => {});
     const opt = await waitFind(page, [(f) => f.getByRole("option", { name: want }), (f) => f.getByText(want)], 8000);
     if (opt) await opt.click({ timeout: 5000 }).catch(() => {});
-    await sleep(800);
-    // der Auslöser zeigt den aktuellen Wert
-    current = async () => trigger.innerText().catch(() => "");
   }
-  const txt = String(await current()).trim();
-  const ok = privat ? txt.split("\n").some((l) => ONLY_ME.test(l.trim())) : true;
-  if (!ok) throw new Fehler("sichtbarkeit", "Konnte nicht auf „Nur ich“ stellen – abgebrochen, damit nichts öffentlich gepostet wird.");
+  await sleep(800);
+  if (privat) await checkOnlyMe(page);
 }
 
 async function upload(jobFile, profile, shot) {
@@ -341,18 +510,27 @@ async function upload(jobFile, profile, shot) {
     }
     if (!btn) throw new Fehler("hochladen", "Video wurde nach 10 Minuten nicht fertig verarbeitet.");
 
+    const privat = job.privat !== false;
     step = "beschreibung";
-    await setCaption(page, job.caption || "", job.tags || []);
+    await withHelp(page, step, "Beschreibungsfeld anklicken und Text eintragen", () => setCaption(page, job.caption || "", job.tags || []));
 
     step = "sichtbarkeit";
     await dismissPopups(page);
-    await setVisibility(page, job.privat !== false);
+    await withHelp(page, step, "Auswahl „Wer kann das sehen“ öffnen", () => setVisibility(page, privat));
 
     step = "posten";
     await dismissPopups(page);
-    btn = await find(page, POST_BTN);
-    if (!btn || !(await enabled(btn))) throw new Fehler("posten", "Posten-Knopf nicht mehr aktiv.");
-    await btn.click();
+    let btn2 = null;
+    await withHelp(page, step, "Posten-Knopf freilegen (nicht selbst posten)", async () => {
+      const b = await find(page, POST_BTN);
+      if (!b || !(await enabled(b))) throw new Fehler("posten", "Posten-Knopf nicht mehr aktiv.");
+      // nur Probe (trial): ist er klickbar oder liegt etwas darüber? Der echte Klick kommt danach genau einmal.
+      await b.click({ trial: true, timeout: 10000 });
+      btn2 = b;
+    });
+    // Hilfe-Klicks könnten die Sichtbarkeit verstellt haben → unmittelbar vorher erneut prüfen
+    if (privat) await checkOnlyMe(page);
+    await btn2.click({ timeout: 10000 });
 
     // Rückfragen („Jetzt posten?“ bei laufender Inhaltsprüfung) bestätigen, dann auf ein klares Erfolgssignal warten
     const done = Date.now() + 120000;
@@ -370,7 +548,7 @@ async function upload(jobFile, profile, shot) {
     if (Date.now() >= done) throw new Fehler("posten", "Nach dem Klick auf „Posten“ kam keine Bestätigung – bitte im Konto nachsehen.");
     await sleep(2000);
     await page.screenshot({ path: shot }).catch(() => {});
-    return { ok: true, privat: job.privat !== false, user: await username(ctx) };
+    return { ok: true, privat, user: await username(ctx), hilfe: hilfeLog };
   } catch (e) {
     await page.screenshot({ path: shot }).catch(() => {});
     if (!e.code) e.code = step;
@@ -391,6 +569,6 @@ try {
   out(res);
   process.exit(0);
 } catch (e) {
-  out({ ok: false, code: e.code || "fehler", fehler: String(e.message || e).slice(0, 400) });
+  out({ ok: false, code: e.code || "fehler", fehler: String(e.message || e).slice(0, 400), hilfe: hilfeLog });
   process.exit(1);
 }

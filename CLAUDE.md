@@ -16,6 +16,13 @@
   Offset nur ±30 s genau), Antwort `schnitt{von_s,bis_s}` relativ zum Fenster → `parse_cut` prüft (5–180 s, im Fenster)
   → `Verdict.schnitt` (absolute VOD-Sekunden). Worker lädt dann den Abschnitt (`download_vod`), Rückfall Clip.
   `schnitt`/`gesehen` vom Modell werden verworfen, nur Code setzt sie. video_id nur Ziffern.
+- Nacktheit (auch Spielfiguren/Avatare) verstößt gegen TikTok-Richtlinien: Sonnet meldet `nacktheit` (Prompt `NUDITY`),
+  `reject_nudity` macht daraus immer „kein Treffer“ (kein 2. Blick, kein Schnitt; im VOD-Ausschnitt → ganz verwerfen).
+  Haiku sortiert eindeutige Titel schon vorher aus.
+- `bild.rs`: Sonnet wählt das Hochformat (`bild`: ganz / zoom x,y,zoom / geteilt mit Facecam-Rechteck, Text im Video, plan).
+  Wie `schnitt`: Modellwert wird in `parse_verdict` entfernt, nur `bild::parse` setzt ihn (Prozent → 0..1, geklemmt, Unsinn → „ganz“).
+  Ein Filter (`bild::filter`, nur aus Zahlen gebaut, Text per `textfile`+`expansion=none`) für Upload und Vorschau.
+  Vorschau `GET /api/hits/{id}/preview`: Standbild der Clip-Mitte (`work/vorschau/<id>.src.jpg`, sonst Twitch-Vorschaubild) → JPEG.
 - Testen ohne Login/Twitch: `CLAUDE_BIN` auf ein Fake-Skript, `TWITCH_API_URL`/`TWITCH_AUTH_URL` auf einen lokalen Stub;
   TikTok: `TIKTOK_API_URL`/`TIKTOK_AUTH_URL` auf einen Stub, `YTDLP_BIN` auf ein Skript, das eine Beispiel-MP4 kopiert.
 - TikTok-API kann nur Entwürfe (inbox, max. 5 ungepostete/24 h), keine Beschreibung. Direkt gepostet wird nur im
@@ -23,6 +30,13 @@
   bei „privat“ abbrechen statt öffentlich posten, Erfolg nur bei eindeutigem Signal, kein Captcha-Lösen, keine Wiederholungsschleifen.
 - Browser-Modus testen: `node scripts/test/stub-studio.mjs` (Nachbau von TikTok Studio), Skript mit `TT_BASE_URL=http://127.0.0.1:9911`
   und `TT_HEADLESS=1`; Ende-zu-Ende über das Backend: `scripts/test/e2e-web.sh` (braucht Playwright in `/opt/tiktok-web`, ffmpeg).
+- Sonnet-Hilfe beim Browser-Upload: hängt Beschreibung/Sichtbarkeit/Posten (`withHelp`), schickt das Skript eine Zeile
+  `{"hilfe": {schritt, ziel, fehler, elemente[nr,text,…]}}` auf stdout und wartet auf `{"klick": nr|null}` auf stdin
+  (`run_script` liest zeilenweise, `ask_help` → Sonnet mit Read nur im frischen `work/hilfe-*/`, nur der Screenshot liegt dort).
+  Sonnet darf nur VORBEREITEN: Liste ohne Posten/Sichtbarkeit/Datei/Links/Löschen/Einschalten (`GESPERRT`), nur Nummern
+  aus der Liste, max. 2 pro Schritt / 3 pro Upload, danach läuft der Schritt normal erneut. Beim Posten nur Probe-Klick
+  (`trial`) mit Hilfe, dann `checkOnlyMe` und genau ein echter Klick, danach keine Hilfe mehr. Fehler/kein Claude → `klick: null`.
+  Test: `scripts/test/e2e-hilfe.sh` (STUB_POPUPS=2/3: unbekannter Hinweis + Köder-Knopf; Fälle gut/koeder/post/null/muell/kein_claude).
 - `vpn.rs`: WireGuard-Konfiguration (FritzBox) → eigene wireproxy-Datei `/data/wireproxy.conf` (0600, nur geprüfte Werte,
   nur IPv4) → SOCKS5 auf 127.0.0.1, nur für den Browser (`TT_PROXY`). `run_script` ruft `vpn::ensure_up`: VPN eingetragen,
   aber kein Durchkommen → einmal neu starten, dann abbrechen (nie ohne VPN posten). Schlüssel/Konfig nie loggen oder
