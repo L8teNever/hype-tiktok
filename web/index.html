@@ -180,6 +180,28 @@
           </div>
         </div>
         <div class="card">
+          <h3 class="sec"><span class="ic">🖥️</span>PC-Helfer <small>Rendern &amp; Whisper am PC</small></h3>
+          <p id="helfer-info" class="muted">Lädt …</p>
+          <label>Schlüssel für den Helfer
+            <input id="helfer-token" type="text" readonly autocomplete="off" spellcheck="false">
+          </label>
+          <div class="row wrap tt-row">
+            <button id="helfer-copy" class="ghost">Kopieren</button>
+            <button id="helfer-neu" class="ghost danger">Neuer Schlüssel</button>
+            <a class="btn ghost" href="https://github.com/L8teNever/hype-tiktok/releases/download/helfer/hype-helfer.exe">⬇ hype-helfer.exe</a>
+          </div>
+          <details class="howto">
+            <summary>So richtest du den PC ein</summary>
+            <ol>
+              <li>Cloudflare WARP am PC installieren und mit deinem Team anmelden (das Netz 10.7.0.x muss erreichbar sein).</li>
+              <li><b>hype-helfer.exe</b> laden, in einen eigenen Ordner legen und starten. Beim ersten Start lädt sie ffmpeg, whisper.cpp und das Modell selbst.</li>
+              <li>Adresse mit Enter bestätigen (<code>http://10.7.0.1:8464</code>) und den Schlüssel von oben einfügen.</li>
+            </ol>
+            <p>Solange das Fenster offen ist, rendert dein PC die Videos und macht die Untertitel. Ist er aus oder klappt etwas nicht,
+              macht der Server es wie bisher selbst. Clips laden, Claude und der TikTok-Upload bleiben auf dem Server.</p>
+          </details>
+        </div>
+        <div class="card">
           <h3 class="sec"><span class="ic">✳️</span>Claude</h3>
           <p id="acc-info" class="muted"></p>
           <div class="row wrap"><button id="claude-btn" class="ghost"></button>

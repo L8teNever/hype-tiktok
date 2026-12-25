@@ -149,6 +149,7 @@ async function refresh() {
   renderWarn();
   renderTikTok();
   refreshVpn();
+  refreshHelfer();
   if (!state.settingsDirty) fillSettings();
 }
 
@@ -529,6 +530,37 @@ $("vpn-check").onclick = () => vpnAction($("vpn-check"), "Prüfe …", () => api
 $("vpn-remove").onclick = () => {
   if (!confirm("VPN entfernen? Der TikTok-Browser geht dann wieder direkt vom Server raus.")) return;
   vpnAction($("vpn-remove"), "…", () => api("/vpn", { method: "DELETE" }));
+};
+
+// ---------- PC-Helfer (rendert/transkribiert, solange er läuft) ----------
+function renderHelfer(h) {
+  const info = $("helfer-info");
+  info.classList.remove("ok", "bad");
+  const zahl = `${h.erledigt} erledigt${h.zurueck ? ` · ${h.zurueck}× zurück an den Server` : ""}`;
+  if (h.online) {
+    const arbeit = h.laeuft.length ? ` · arbeitet: ${h.laeuft.join(", ")}` : "";
+    info.textContent = `Online ✓ · ${h.info || "PC"}${arbeit} · ${zahl}`;
+    info.classList.add("ok");
+  } else {
+    const zuletzt = h.zuletzt_s != null ? ` (zuletzt vor ${Math.round(h.zuletzt_s / 60)} min)` : "";
+    info.textContent = `Offline${zuletzt} – der Server rechnet selbst. ${zahl}`;
+  }
+  if (h.token && document.activeElement !== $("helfer-token")) $("helfer-token").value = h.token;
+}
+
+async function refreshHelfer() {
+  try { renderHelfer(await api("/helfer")); } catch { /* nächster Durchlauf */ }
+}
+
+$("helfer-copy").onclick = async () => {
+  const f = $("helfer-token");
+  try { await navigator.clipboard.writeText(f.value); } catch { f.select(); document.execCommand("copy"); }
+  $("helfer-copy").textContent = "Kopiert ✓";
+  setTimeout(() => { $("helfer-copy").textContent = "Kopieren"; }, 1500);
+};
+$("helfer-neu").onclick = async () => {
+  if (!confirm("Neuen Schlüssel erzeugen? Der PC-Helfer braucht dann den neuen, der alte gilt nicht mehr.")) return;
+  try { $("helfer-token").value = (await api("/helfer/token", { method: "POST" })).token; } catch (err) { alert(err.message); }
 };
 
 $("ttw-logout").onclick = async () => {

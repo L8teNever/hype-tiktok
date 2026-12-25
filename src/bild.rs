@@ -173,7 +173,9 @@ pub fn filter(bild: &Bild, ausschnitt: Option<&Ausschnitt>, untertitel: Option<&
     // Unterkante immer an derselben Stelle direkt über dem Kanal-Hinweis, Abstand nur aus Zahlen
     if let Some(p) = untertitel.filter(|p| crate::untertitel::pfad_ok(p)) {
         let unterkante = (bild_unten - 16).min(UT_UNTEN);
-        s.push_str(&format!(",subtitles=filename={}:force_style='MarginV={}'", p.display(), 1920 - unterkante));
+        // relativer Name = PC-Helfer: Schrift liegt dort als font.ttf im Arbeitsordner (Windows hat kein DejaVu)
+        let fonts = if p.is_relative() { ":fontsdir=." } else { "" };
+        s.push_str(&format!(",subtitles=filename={}{fonts}:force_style='MarginV={}'", p.display(), 1920 - unterkante));
     }
     if let Some(font) = font {
         // nur der Kanal-Hinweis – den Clip-Titel blenden wir nicht ein

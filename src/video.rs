@@ -235,13 +235,16 @@ async fn transcribe(app: &App, src: &Path, dir: &Path, max_s: u64, timed: bool) 
         .arg(&base)
         .arg("-f")
         .arg(&wav);
-    let res = {
+    let file = base.with_extension(if timed { "srt" } else { "txt" });
+    let flags: &[&str] = if timed { &["-osrt"] } else { &["-nt", "-otxt"] };
+    let res = if crate::helfer::whisper(app, &wav, flags, &file, false).await {
+        Ok(())
+    } else {
         let _platz = app.rechnen.acquire().await?;
         crate::tiktok::run_cmd(cmd, "whisper", 120 + max_s).await
     };
     let _ = tokio::fs::remove_file(&wav).await;
     res?;
-    let file = base.with_extension(if timed { "srt" } else { "txt" });
     let text = tokio::fs::read_to_string(&file).await?;
     let _ = tokio::fs::remove_file(&file).await;
     Ok(if timed { srt_lines(&text, MAX_TRANSCRIPT_VOD) } else { clean_transcript(&text) })

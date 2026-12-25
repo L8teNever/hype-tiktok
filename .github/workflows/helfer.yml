@@ -1,0 +1,32 @@
+# Baut den PC-Helfer (hype-helfer.exe) für Windows und legt ihn ins Release „helfer“.
+name: PC-Helfer
+
+on:
+  push:
+    branches: [main]
+    paths: ["helfer/**", ".github/workflows/helfer.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Bauen
+        working-directory: helfer
+        run: cargo build --release
+      - name: Testen
+        working-directory: helfer
+        run: cargo test --release
+      - name: Release „helfer“ aktualisieren
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh release view helfer >/dev/null 2>&1 || \
+            gh release create helfer --title "PC-Helfer" --notes "hype-helfer.exe – wird bei jeder Änderung an helfer/ neu gebaut." --latest=false
+          gh release upload helfer helfer/target/release/hype-helfer.exe --clobber

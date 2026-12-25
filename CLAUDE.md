@@ -102,5 +102,17 @@
   aber kein Durchkommen → einmal neu starten, dann abbrechen (nie ohne VPN posten). Schlüssel/Konfig nie loggen oder
   zurückgeben, wireproxy-Ausgaben verwerfen. Keine Netzänderungen am Host. Test: `scripts/test/e2e-vpn.sh`
   (zweite wireproxy-Instanz spielt die FritzBox, stub-studio nur im Tunnel erreichbar).
+- PC-Helfer (`helfer.rs` Server, `helfer/` eigene Crate → `hype-helfer.exe`, gebaut von `.github/workflows/helfer.yml`
+  ins Release „helfer“): der PC holt per Long-Poll (`GET /api/helfer/auftrag`, 25 s) Aufträge, der Server ruft nie den PC.
+  Online = in den letzten 35 s gesehen. Nur Rechnen wandert: Whisper (`helfer::whisper`) und ffmpeg-Render (`tiktok::render`
+  baut über `Render::args` dieselben Argumente, aber mit festen Namen src.mp4/ut.ass/font.ttf/outro.mp4 → out.mp4,
+  `bild::filter` mit relativem Untertitelpfad setzt `fontsdir=.`). Laden, Claude, Abnahme und TikTok-Upload bleiben auf dem Server.
+  Jeder Fehler/Timeout/fehlendes Lebenszeichen (45 s) → `false` → lokal wie bisher, nie Abbruch. Schlüssel in `/data/helfer.json`
+  (0600, Bearer, Vergleich per SHA-256), `/api/helfer/auftrag*` sind vom Seitenschutz ausgenommen und prüfen nur den Schlüssel;
+  der Helfer gibt nur Dateien des abgeholten Auftrags heraus. Der Helfer selbst prüft jede Argumentliste gegen eine Positivliste
+  (`pruefe_render`/`pruefe_graph`/`pruefe_whisper`: keine Pfade, kein movie/sendcmd usw.) und tauscht nur den Encoder (NVENC/QSV/AMF).
+  Oberfläche: Einstellungen „PC-Helfer“ (`GET /api/helfer` inkl. Schlüssel, `POST /api/helfer/token`). Standard-Adresse
+  `http://10.7.0.1:8464` (Cloudflare-WARP-Route, ohne Access). Test: `HELFER=1|weg scripts/test/e2e-untertitel.sh`
+  (braucht `cargo build` in `helfer/`). Windows-Build lokal: `cargo build --release --target x86_64-pc-windows-gnu` (mingw).
 - Texte und Kommentare auf Deutsch.
 - Prüfen: `cargo build --locked` ohne Warnungen, `cargo test`; Oberfläche im Browser testen.

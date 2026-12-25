@@ -32,7 +32,8 @@ pub async fn guard(State(app): State<App>, req: Request, next: Next) -> Response
         return next.run(req).await;
     };
     let path = req.uri().path();
-    let open = !path.starts_with("/api/") || path == "/api/health" || path == "/api/session";
+    // PC-Helfer prüft seinen eigenen Schlüssel (helfer.rs)
+    let open = !path.starts_with("/api/") || path == "/api/health" || path == "/api/session" || path.starts_with("/api/helfer/auftrag");
     let cookie = req.headers().get(header::COOKIE).and_then(|v| v.to_str().ok());
     if open || has_cookie(cookie, pw) {
         return next.run(req).await;

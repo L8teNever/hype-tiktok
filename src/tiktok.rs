@@ -655,50 +655,110 @@ async fn render(
 ) -> anyhow::Result<()> {
     // eigene Untertitel im Stream → unsere weglassen (Piepen bleibt)
     let ass = if bild.untertitel_im_bild { None } else { q.ton.ass.as_deref() };
-    let mut graph = crate::bild::filter(bild, q.aus.as_ref(), ass, channel, crate::bild::font());
-    // Schimpfwörter überpiepen (Spannen kommen nur vor, wenn Ton erkannt wurde, also eine Tonspur da ist)
-    let ton = crate::untertitel::ton_filter(&q.ton.piep);
-    if let Some(t) = &ton {
-        graph = format!("{graph};{t}");
-    }
     let outro = outro(app).await;
-    let mut cmd = tokio::process::Command::new(&app.cfg.ffmpeg_bin);
-    cmd.args(["-hide_banner", "-loglevel", "error", "-y"]);
-    let (v, a);
-    if let Some((datei, laenge)) = &outro {
-        // Outro hinten dran: beide Teile auf dasselbe Format bringen, dann aneinanderhängen (nur feste Werte, keine fremden Texte)
-        let haupt_ton = if ton.is_some() {
-            "[a]".to_string()
-        } else if crate::video::has_audio(src).await {
-            "[0:a]".to_string()
-        } else {
-            // ohne Ton: kurze Stille, concat füllt bis zum Ende des Bilds auf
-            graph = format!("{graph};anullsrc=r=44100:cl=stereo,atrim=duration=0.1[stille]");
-            "[stille]".to_string()
+    let src_ton = crate::video::has_audio(src).await;
+    let outro_ton = match &outro {
+        Some((d, _)) => crate::video::has_audio(FsPath::new(d)).await,
+        None => false,
+    };
+    let font = crate::bild::font();
+    // PC-Helfer (falls da): gleiche Argumente, nur mit festen relativen Namen in seinem Arbeitsordner
+    if crate::helfer::online(app) {
+        let mut dateien = vec![("src.mp4".to_string(), src.to_path_buf())];
+        if let Some(p) = ass {
+            dateien.push(("ut.ass".into(), p.to_path_buf()));
+        }
+        if let Some(f) = font {
+            dateien.push(("font.ttf".into(), f.into()));
+        }
+        if let Some((d, _)) = &outro {
+            dateien.push(("outro.mp4".into(), d.into()));
+        }
+        let r = Render {
+            graph: crate::bild::filter(bild, q.aus.as_ref(), ass.map(|_| FsPath::new("ut.ass")), channel, font.map(|_| "font.ttf")),
+            piep: &q.ton.piep,
+            src: "src.mp4",
+            src_ton,
+            outro: outro.as_ref().map(|(_, l)| ("outro.mp4", *l, outro_ton)),
+            out: "out.mp4",
         };
-        let outro_ton = if crate::video::has_audio(FsPath::new(datei)).await {
-            "[1:a]".to_string()
-        } else {
-            graph = format!("{graph};anullsrc=r=44100:cl=stereo,atrim=duration=0.1[ostille]");
-            "[ostille]".to_string()
-        };
-        graph = format!(
-            "{graph};[v]fps=30,setsar=1,format=yuv420p[hv];{haupt_ton}{AFMT}[ha];\
-             [1:v]scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,fps=30,setsar=1,format=yuv420p[ov];\
-             {outro_ton}{AFMT}[oa];[hv][ha][ov][oa]concat=n=2:v=1:a=1[vo][ao]"
-        );
-        // Gesamtlänge bleibt ≤ 180 s
-        cmd.args(["-t", &format!("{:.2}", (180.0 - laenge).max(5.0))]).arg("-i").arg(src).arg("-i").arg(datei);
-        (v, a) = ("[vo]", "[ao]");
-    } else {
-        cmd.arg("-t").arg("180").arg("-i").arg(src);
-        (v, a) = ("[v]", if ton.is_some() { "[a]" } else { "0:a?" });
+        if crate::helfer::ausfuehren(app, crate::helfer::Art::Render, true, dateien, r.args(), "out.mp4", out, 45, 900).await {
+            return Ok(());
+        }
     }
-    cmd.args(["-filter_complex", &graph, "-map", v, "-map", a])
-        .args(["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-r", "30", "-c:a", "aac", "-b:a", "160k", "-ar", "44100"])
-        .args(["-movflags", "+faststart"])
-        .arg(out);
+    let r = Render {
+        graph: crate::bild::filter(bild, q.aus.as_ref(), ass, channel, font),
+        piep: &q.ton.piep,
+        src: &src.to_string_lossy(),
+        src_ton,
+        outro: outro.as_ref().map(|(d, l)| (d.as_str(), *l, outro_ton)),
+        out: &out.to_string_lossy(),
+    };
+    let mut cmd = tokio::process::Command::new(&app.cfg.ffmpeg_bin);
+    cmd.args(r.args());
     run_cmd(cmd, "ffmpeg", 900).await
+}
+
+/// alles für einen ffmpeg-Lauf – hier mit echten Pfaden, für den PC-Helfer mit festen Namen
+struct Render<'a> {
+    /// Bild-Filterkette aus `bild::filter` (Ausgang [v])
+    graph: String,
+    piep: &'a [(f64, f64)],
+    src: &'a str,
+    src_ton: bool,
+    /// (Datei, Länge, hat Ton)
+    outro: Option<(&'a str, f64, bool)>,
+    out: &'a str,
+}
+
+impl Render<'_> {
+    /// ffmpeg-Argumente (ohne Programmnamen)
+    fn args(&self) -> Vec<String> {
+        let mut graph = self.graph.clone();
+        // Schimpfwörter überpiepen (Spannen kommen nur vor, wenn Ton erkannt wurde, also eine Tonspur da ist)
+        let ton = crate::untertitel::ton_filter(self.piep);
+        if let Some(t) = &ton {
+            graph = format!("{graph};{t}");
+        }
+        let mut a: Vec<String> = ["-hide_banner", "-loglevel", "error", "-y"].map(String::from).to_vec();
+        let (v, au);
+        if let Some((datei, laenge, outro_hat_ton)) = self.outro {
+            // Outro hinten dran: beide Teile auf dasselbe Format bringen, dann aneinanderhängen (nur feste Werte, keine fremden Texte)
+            let haupt_ton = if ton.is_some() {
+                "[a]".to_string()
+            } else if self.src_ton {
+                "[0:a]".to_string()
+            } else {
+                // ohne Ton: kurze Stille, concat füllt bis zum Ende des Bilds auf
+                graph = format!("{graph};anullsrc=r=44100:cl=stereo,atrim=duration=0.1[stille]");
+                "[stille]".to_string()
+            };
+            let outro_ton = if outro_hat_ton {
+                "[1:a]".to_string()
+            } else {
+                graph = format!("{graph};anullsrc=r=44100:cl=stereo,atrim=duration=0.1[ostille]");
+                "[ostille]".to_string()
+            };
+            graph = format!(
+                "{graph};[v]fps=30,setsar=1,format=yuv420p[hv];{haupt_ton}{AFMT}[ha];\
+                 [1:v]scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,fps=30,setsar=1,format=yuv420p[ov];\
+                 {outro_ton}{AFMT}[oa];[hv][ha][ov][oa]concat=n=2:v=1:a=1[vo][ao]"
+            );
+            // Gesamtlänge bleibt ≤ 180 s
+            a.extend(["-t".into(), format!("{:.2}", (180.0 - laenge).max(5.0)), "-i".into(), self.src.into(), "-i".into(), datei.into()]);
+            (v, au) = ("[vo]", "[ao]");
+        } else {
+            a.extend(["-t".into(), "180".into(), "-i".into(), self.src.into()]);
+            (v, au) = ("[v]", if ton.is_some() { "[a]" } else { "0:a?" });
+        }
+        a.extend(["-filter_complex".into(), graph, "-map".into(), v.into(), "-map".into(), au.into()]);
+        a.extend(
+            ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-r", "30", "-c:a", "aac", "-b:a", "160k", "-ar", "44100", "-movflags", "+faststart"]
+                .map(String::from),
+        );
+        a.push(self.out.into());
+        a
+    }
 }
 
 /// Ton beider Teile gleich machen (concat braucht gleiches Format)

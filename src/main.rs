@@ -9,6 +9,7 @@ mod auth;
 mod bild;
 mod moment;
 mod claude;
+mod helfer;
 mod config;
 mod login;
 mod pipeline;
@@ -50,6 +51,8 @@ pub struct App {
     pub rechnen: Arc<tokio::sync::Semaphore>,
     /// eigener Whisper-Platz fürs Posten/Video-Vorschau (Untertitel, Zensur) – wartet nie hinter den Prüfungen
     pub rechnen_post: Arc<tokio::sync::Semaphore>,
+    /// PC-Helfer (Whisper/Rendern auf Simons PC, sonst hier)
+    pub helfer: Arc<helfer::Helfer>,
     /// Sonnet-Schlange (läuft neben der Poll-Schleife)
     pub pruef: Arc<Mutex<pipeline::Pruefung>>,
 }
@@ -77,6 +80,7 @@ async fn main() -> anyhow::Result<()> {
         vpn: Default::default(),
         rechnen: Arc::new(tokio::sync::Semaphore::new(RECHNEN_MAX)),
         rechnen_post: Arc::new(tokio::sync::Semaphore::new(1)),
+        helfer: Default::default(),
         pruef: Default::default(),
     };
 
@@ -110,7 +114,14 @@ async fn main() -> anyhow::Result<()> {
         .route("/tiktok/web/logout", post(tiktok_web::logout))
         .route("/tiktok/web/screenshot", get(tiktok_web::screenshot))
         .route("/vpn", get(vpn::status).put(vpn::put).delete(vpn::remove))
-        .route("/vpn/check", post(vpn::check));
+        .route("/vpn/check", post(vpn::check))
+        .route("/helfer", get(helfer::status))
+        .route("/helfer/token", post(helfer::token_neu))
+        .route("/helfer/auftrag", get(helfer::abholen))
+        .route("/helfer/auftrag/{id}/datei/{name}", get(helfer::datei))
+        .route("/helfer/auftrag/{id}/lebt", post(helfer::lebt))
+        .route("/helfer/auftrag/{id}/ergebnis", post(helfer::ergebnis).layer(helfer::body_limit()))
+        .route("/helfer/auftrag/{id}/fehler", post(helfer::fehler));
 
     let router = Router::new()
         .nest("/api", api)

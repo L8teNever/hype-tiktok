@@ -275,14 +275,17 @@ async fn versuch(app: &App, src: &Path, out: &Path, mit_ut: bool, zensieren: boo
         .arg(&base)
         .arg("-f")
         .arg(&wav);
-    let res = {
+    let srt_pfad = base.with_extension("ut.srt");
+    // PC-Helfer zuerst (falls da), sonst hier
+    let res = if crate::helfer::whisper(app, &wav, &["-ml", "1", "-sow", "-osrt"], &srt_pfad, true).await {
+        Ok(())
+    } else {
         // eigener Platz: sonst wartet das fertige Video hinter allen Prüfungen (bis zu 20 gleichzeitig)
         let _platz = app.rechnen_post.acquire().await;
         crate::tiktok::run_cmd(cmd, "whisper (Untertitel)", 600).await
     };
     let _ = tokio::fs::remove_file(&wav).await;
     res?;
-    let srt_pfad = base.with_extension("ut.srt");
     let srt = tokio::fs::read_to_string(&srt_pfad).await;
     let _ = tokio::fs::remove_file(&srt_pfad).await;
     let alle = alle_woerter(&srt?);

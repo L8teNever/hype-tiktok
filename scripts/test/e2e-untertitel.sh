@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # End-to-End-Test Untertitel/Zensur (UT=1: Stream hat eigene Untertitel → unsere weg, Piep bleibt).
+# HELFER=1: PC-Helfer (helfer/, vorher dort cargo build) rechnet Whisper und Video; HELFER=weg: Helfer stirbt vorher → Server rechnet selbst.
 # Grundlage wie e2e-bild: Twitch-Stub → Fake-Claude (Haiku/Sonnet, Sonnet antwortet mit "bild" im Modellformat)
 # → Standbild → Vorschau-JPEG → Upload im Browser-Modus gegen stub-studio (Nur ich).
 # Voraussetzung: cargo build, node + playwright in /opt/tiktok-web, ffmpeg, python3.
@@ -70,6 +71,18 @@ sleep 1
 sleep 2
 A=http://127.0.0.1:18081/api
 fail=0
+HELFER=${HELFER:-0}
+if [ "$HELFER" != 0 ]; then
+  TOKEN=$(curl -s $A/helfer | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
+  mkdir -p "$T/helfer"
+  HELFER_ORDNER="$T/helfer" HELFER_SERVER=http://127.0.0.1:18081 HELFER_TOKEN=$TOKEN HELFER_FFMPEG=ffmpeg HELFER_WHISPER="$T/whisper" \
+    HELFER_MODELL="$T/model.bin" HELFER_ENCODER=libx264 "$ROOT/helfer/target/debug/hype-helfer" > "$T/helfer.log" 2>&1 & HP=$!
+  sleep 2
+  curl -s $A/helfer | python3 -c 'import json,sys; d=json.load(sys.stdin); print("Helfer online:", d["online"], d["info"]); assert d["online"]' || fail=1
+  # falscher Schlüssel → 401
+  [ "$(curl -s -o /dev/null -w '%{http_code}' -H 'authorization: Bearer falsch' $A/helfer/auftrag)" = 401 ] || { echo "falscher Schlüssel angenommen"; fail=1; }
+  [ "$HELFER" = weg ] && kill -9 $HP
+fi
 curl -s -XPOST $A/tiktok/web/login -H 'content-type: application/json' -d '{"cookie":"sessionid=gut"}' >/dev/null
 curl -s -XPUT $A/settings -H 'content-type: application/json' -d '{"tiktok_privat":true,"thumbnail":true}' >/dev/null
 # erster Poll legt „ab jetzt“ fest, der zweite findet den (5 s in der Zukunft datierten) Clip
@@ -80,7 +93,7 @@ done
 curl -s $A/state | python3 -c 'import json,sys; d=json.load(sys.stdin); print("last_error:", d["last_error"], "| recent:", [(r["clip"]["id"], (r.get("stage2") or r.get("stage1") or {}).get("grund")) for r in d["recent"]])'
 UT=${UT:-0}
 curl -s -XPOST $A/hits/BildClip1/preview/video >/dev/null
-for i in $(seq 1 90); do vs=$(curl -s $A/hits/BildClip1/preview/video); case "$vs" in *fertig*|*fehler*) break;; esac; sleep 1; done
+for i in $(seq 1 200); do vs=$(curl -s $A/hits/BildClip1/preview/video); case "$vs" in *fertig*|*fehler*) break;; esac; sleep 1; done
 echo "$vs"
 V=$(ls "$T"/data/work/vorschau/*.mp4 | head -1); cp "$V" /tmp/e2e-ut-$UT.mp4
 ffmpeg -loglevel error -y -ss 1.2 -i "$V" -frames:v 1 /tmp/e2e-ut-$UT.jpg
@@ -92,6 +105,14 @@ x = struct.unpack("<%dh" % (len(raw)//2), raw)
 def p(f): return abs(sum(v*complex(math.cos(2*math.pi*f*i/8000), -math.sin(2*math.pi*f*i/8000)) for i,v in enumerate(x)))
 a, b = p(440), p(1000); print("440 Hz:", int(a), "1000 Hz:", int(b)); assert b > 5*a
 PY
-kill $BP $SP $TP 2>/dev/null
+if [ "$HELFER" = 1 ]; then
+  echo "--- Helfer:"; cat "$T/helfer.log"
+  grep -q "PC-Helfer: Whisper fertig" "$T/server.log" && grep -q "PC-Helfer: Render fertig" "$T/server.log" || { echo "Helfer hat nicht gerechnet"; fail=1; }
+fi
+if [ "$HELFER" = weg ]; then
+  grep -q "PC-Helfer: .* fertig" "$T/server.log" && { echo "toter Helfer soll nichts liefern"; fail=1; }
+  grep -E "PC-Helfer" "$T/server.log" | tail -3
+fi
+kill $BP $SP $TP ${HP:-} 2>/dev/null
 [ $fail = 0 ] && echo "E2E OK" || { echo "E2E FEHLER"; tail -20 "$T/server.log"; }
 exit $fail
