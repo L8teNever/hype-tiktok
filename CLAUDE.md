@@ -9,7 +9,7 @@
   `parallel` (1–20, Standard 10). Clip mit gleicher Szene wie ein `unterwegs`-Clip → zurückstellen (nächster Poll, dann
   `als_doppelt`). Schlange max. `MAX_SCHLANGE`; Fehler → Pause (`VERSUCH_PAUSE_S`×n), nach `MAX_VERSUCHE` gilt er als gesehen.
   `Platz` (Drop) gibt den Platz immer frei. Oberfläche: `pruefung{aktiv,wartend}` in `/api/state`. Whisper (Prüfung und Untertitel)
-  zusätzlich über `App.rechnen` (2 gleichzeitig, CPU); Untertitel/Zensur beim Posten über eigenes `App.rechnen_post` (1), nie hinter den Prüfungen. Stream-Ausschnitt zum Ansehen: Zeitlimit 150 s (`VOD_ANSEHEN_S`).
+  zusätzlich über `App.rechnen` (2 gleichzeitig, CPU); Untertitel/Zensur beim Posten NUR über den PC-Helfer (Server rechnet sie nie selbst; Helfer weg → Video ohne Untertitel und ohne Piep). Stream-Ausschnitt zum Ansehen: Zeitlimit 150 s (`VOD_ANSEHEN_S`).
   `tiktok.rs` (OAuth Login Kit, Token in `/data/tiktok.json`, Worker: yt-dlp → ffmpeg 9:16 → Upload),
   `tiktok_web.rs` (Browser-Modus: ruft `scripts/tiktok-web.mjs` – Node + Playwright unter xvfb – für Login per Cookie
   und Direkt-Post auf; hat Vorrang vor der API, wenn verbunden).
@@ -51,12 +51,12 @@
   gerenderten Quelle (`-l auto -ml 1 -sow -osrt` → ein Wort je SRT-Zeile) → max. 3 Wörter/22 Zeichen je Einblendung → ASS
   (DejaVu Sans, Unterkante per `bild::UT_UNTEN`) → `subtitles=filename=` in `bild::filter` (nur Upload/Video-Vorschau, nicht Standbild).
   Transkript ist fremder Text: gesäubert (nur Buchstaben/Zahlen/Satzzeichen), Whisper-Halluzinationen (`ERFUNDEN`) fliegen raus,
-  in die Filterkette kommt nur der Pfad (`pfad_ok`). Fehler/kein Whisper → Video ohne Untertitel, nie Abbruch.
+  in die Filterkette kommt nur der Pfad (`pfad_ok`). Fehler/kein Whisper/kein PC-Helfer → Video ohne Untertitel, nie Abbruch.
   Hat der Stream eigene eingebrannte Untertitel, setzt Sonnet `bild.untertitel_im_bild` (nur echtes true, auch per Opus-Vorschlag)
   → `render` lässt unsere weg (Piepen bleibt). Test: `UT=0|1 scripts/test/e2e-untertitel.sh` (Fake-Whisper mit „fuck“).
   Zensur (Einstellung `zensieren`, Standard an, gleicher Whisper-Lauf → `Ton{ass, piep}`): `schlimm` (Listen `SCHIMPF_TEIL`
   = Teilwort, `SCHIMPF_GANZ` = ganzes Wort) → `piep_zeiten` → `ton_filter` (Ton dort stumm + 1-kHz-Sinus, nur Zahlen, `[a]`),
-  in den Untertiteln „F***“. Ohne Whisper keine Zensur.
+  in den Untertiteln „F***“. Ohne Whisper (also ohne PC-Helfer) keine Zensur.
 - Gleiche Szene, mehrere Clips (`moment.rs`): gleicher Kanal + Zeitspannen überdecken sich ≥ 50 % der kürzeren (VOD-Sekunden
   bei gleicher Aufzeichnung, sonst Erstellzeit ≈ Clip-Ende; andere Aufzeichnung = nie gleich). `beste_zuerst` ordnet je Szene
   nach Views/Länge; jeder Treffer kommt in `momente` (2 Tage, mit Sonnets Schnitt als Spanne, alte Zustände per
@@ -104,10 +104,10 @@
   (zweite wireproxy-Instanz spielt die FritzBox, stub-studio nur im Tunnel erreichbar).
 - PC-Helfer (`helfer.rs` Server, `helfer/` eigene Crate → `hype-helfer.exe`, gebaut von `.github/workflows/helfer.yml`
   ins Release „helfer“): der PC holt per Long-Poll (`GET /api/helfer/auftrag`, 25 s) Aufträge, der Server ruft nie den PC.
-  Online = in den letzten 35 s gesehen. Nur Rechnen wandert: Whisper (`helfer::whisper`) und ffmpeg-Render (`tiktok::render`
+  Online = in den letzten 35 s gesehen. Nur Rechnen wandert: Whisper (`helfer::whisper`; Untertitel/Zensur gibt es NUR darüber) und ffmpeg-Render (`tiktok::render`
   baut über `Render::args` dieselben Argumente, aber mit festen Namen src.mp4/ut.ass/font.ttf/outro.mp4 → out.mp4,
   `bild::filter` mit relativem Untertitelpfad setzt `fontsdir=.`). Laden, Claude, Abnahme und TikTok-Upload bleiben auf dem Server.
-  Jeder Fehler/Timeout/fehlendes Lebenszeichen (45 s) → `false` → lokal wie bisher, nie Abbruch. Schlüssel in `/data/helfer.json`
+  Jeder Fehler/Timeout/fehlendes Lebenszeichen (45 s) → `false` → lokal wie bisher (außer Untertitel: dann keine), nie Abbruch. Schlüssel in `/data/helfer.json`
   (0600, Bearer, Vergleich per SHA-256), `/api/helfer/auftrag*` sind vom Seitenschutz ausgenommen und prüfen nur den Schlüssel;
   der Helfer gibt nur Dateien des abgeholten Auftrags heraus. Der Helfer selbst prüft jede Argumentliste gegen eine Positivliste
   (`pruefe_render`/`pruefe_graph`/`pruefe_whisper`: keine Pfade, kein movie/sendcmd usw.) und tauscht nur den Encoder (NVENC/QSV/AMF).

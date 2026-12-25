@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # End-to-End-Test Untertitel/Zensur (UT=1: Stream hat eigene Untertitel → unsere weg, Piep bleibt).
-# HELFER=1: PC-Helfer (helfer/, vorher dort cargo build) rechnet Whisper und Video; HELFER=weg: Helfer stirbt vorher → Server rechnet selbst.
+# HELFER=1: PC-Helfer (helfer/, vorher dort cargo build) rechnet Whisper und Video; HELFER=weg: Helfer stirbt vorher → Server rendert selbst, aber ohne Untertitel/Piep (die gibt es nur über den Helfer).
 # Grundlage wie e2e-bild: Twitch-Stub → Fake-Claude (Haiku/Sonnet, Sonnet antwortet mit "bild" im Modellformat)
 # → Standbild → Vorschau-JPEG → Upload im Browser-Modus gegen stub-studio (Nur ich).
 # Voraussetzung: cargo build, node + playwright in /opt/tiktok-web, ffmpeg, python3.
@@ -97,13 +97,17 @@ for i in $(seq 1 200); do vs=$(curl -s $A/hits/BildClip1/preview/video); case "$
 echo "$vs"
 V=$(ls "$T"/data/work/vorschau/*.mp4 | head -1); cp "$V" /tmp/e2e-ut-$UT.mp4
 ffmpeg -loglevel error -y -ss 1.2 -i "$V" -frames:v 1 /tmp/e2e-ut-$UT.jpg
-echo "--- Ton um 1,25 s: 1 kHz-Piep statt 440 Hz?"
-python3 - "$V" <<'PY' || fail=1
+# Untertitel/Zensur nur über den PC-Helfer: ohne ihn rechnet der Server kein Whisper → kein Piep
+PIEP=$([ "$HELFER" = 1 ] && echo 1 || echo 0)
+echo "--- Ton um 1,25 s: Piep erwartet = $PIEP"
+PIEP=$PIEP python3 - "$V" <<'PY' || fail=1
 import subprocess, sys, struct, math
 raw = subprocess.run(["ffmpeg","-loglevel","error","-ss","1.1","-t","0.3","-i",sys.argv[1],"-ac","1","-ar","8000","-f","s16le","-"],capture_output=True).stdout
 x = struct.unpack("<%dh" % (len(raw)//2), raw)
 def p(f): return abs(sum(v*complex(math.cos(2*math.pi*f*i/8000), -math.sin(2*math.pi*f*i/8000)) for i,v in enumerate(x)))
-a, b = p(440), p(1000); print("440 Hz:", int(a), "1000 Hz:", int(b)); assert b > 5*a
+a, b = p(440), p(1000); print("440 Hz:", int(a), "1000 Hz:", int(b))
+import os
+assert (b > 5*a) if os.environ["PIEP"] == "1" else (a > 5*b)
 PY
 if [ "$HELFER" = 1 ]; then
   echo "--- Helfer:"; cat "$T/helfer.log"
@@ -112,6 +116,9 @@ fi
 if [ "$HELFER" = weg ]; then
   grep -q "PC-Helfer: .* fertig" "$T/server.log" && { echo "toter Helfer soll nichts liefern"; fail=1; }
   grep -E "PC-Helfer" "$T/server.log" | tail -3
+fi
+if [ "$HELFER" != 1 ]; then
+  grep -q "whisper (Untertitel)" "$T/server.log" && { echo "Server hat selbst Untertitel gerechnet"; fail=1; }
 fi
 kill $BP $SP $TP ${HP:-} 2>/dev/null
 [ $fail = 0 ] && echo "E2E OK" || { echo "E2E FEHLER"; tail -20 "$T/server.log"; }

@@ -253,8 +253,9 @@ pub async fn erstellen(app: &App, src: &Path, out: &Path, mit_ut: bool, zensiere
 }
 
 async fn versuch(app: &App, src: &Path, out: &Path, mit_ut: bool, zensieren: bool) -> anyhow::Result<Ton> {
-    if !Path::new(&app.cfg.whisper_model).exists() {
-        anyhow::bail!("Whisper-Modell fehlt");
+    // Untertitel/Zensur nur über den PC-Helfer – der Server ist mit den Prüfungen schon voll (Wunsch des Nutzers)
+    if !crate::helfer::online(app) {
+        anyhow::bail!("PC-Helfer nicht da – Untertitel/Zensur nur über ihn");
     }
     let wav = out.with_extension("ut.wav");
     let base = out.with_extension("ut");
@@ -268,21 +269,11 @@ async fn versuch(app: &App, src: &Path, out: &Path, mit_ut: bool, zensieren: boo
         .args(["-vn", "-ac", "1", "-ar", "16000", "-t", "180", "-c:a", "pcm_s16le"])
         .arg(&wav);
     crate::tiktok::run_cmd(cmd, "ffmpeg (Ton)", 120).await?;
-    let mut cmd = tokio::process::Command::new(&app.cfg.whisper_bin);
-    cmd.arg("-m")
-        .arg(&app.cfg.whisper_model)
-        .args(["-t", &app.cfg.whisper_threads.to_string(), "-l", "auto", "-np", "-ml", "1", "-sow", "-osrt", "-of"])
-        .arg(&base)
-        .arg("-f")
-        .arg(&wav);
     let srt_pfad = base.with_extension("ut.srt");
-    // PC-Helfer zuerst (falls da), sonst hier
     let res = if crate::helfer::whisper(app, &wav, &["-ml", "1", "-sow", "-osrt"], &srt_pfad, true).await {
         Ok(())
     } else {
-        // eigener Platz: sonst wartet das fertige Video hinter allen Prüfungen (bis zu 20 gleichzeitig)
-        let _platz = app.rechnen_post.acquire().await;
-        crate::tiktok::run_cmd(cmd, "whisper (Untertitel)", 600).await
+        Err(anyhow::anyhow!("PC-Helfer hat keine Untertitel geliefert"))
     };
     let _ = tokio::fs::remove_file(&wav).await;
     res?;

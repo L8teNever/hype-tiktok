@@ -49,8 +49,6 @@ pub struct App {
     pub vpn: Arc<vpn::Vpn>,
     /// Whisper ist CPU-lastig: höchstens so viele Läufe gleichzeitig, egal wie viele Prüfungen parallel laufen
     pub rechnen: Arc<tokio::sync::Semaphore>,
-    /// eigener Whisper-Platz fürs Posten/Video-Vorschau (Untertitel, Zensur) – wartet nie hinter den Prüfungen
-    pub rechnen_post: Arc<tokio::sync::Semaphore>,
     /// PC-Helfer (Whisper/Rendern auf Simons PC, sonst hier)
     pub helfer: Arc<helfer::Helfer>,
     /// Sonnet-Schlange (läuft neben der Poll-Schleife)
@@ -79,7 +77,6 @@ async fn main() -> anyhow::Result<()> {
         tiktok_web_lock: Default::default(),
         vpn: Default::default(),
         rechnen: Arc::new(tokio::sync::Semaphore::new(RECHNEN_MAX)),
-        rechnen_post: Arc::new(tokio::sync::Semaphore::new(1)),
         helfer: Default::default(),
         pruef: Default::default(),
     };
