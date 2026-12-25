@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # End-to-End-Test „gleiche Szene“: drei Clips derselben Szene + ein späterer Clip im selben Poll, im nächsten Poll
-# noch ein Clip derselben Szene. Erwartet: 2 Treffer (bester Clip der Szene + späterer), die anderen als „doppelt“
+# noch ein Clip derselben Szene – solange Szene C noch in Sonnet steckt, wird er zurückgestellt (Prüfung läuft neben dem Poll). Erwartet: 2 Treffer (bester Clip der Szene + späterer), die anderen als „doppelt“
 # im Verlauf (ohne Sonnet-Prüfung), Zähler am Treffer, Sonnet bekam den Hinweis auf die weiteren Clips.
 # Voraussetzung: cargo build, python3.
 set -u
@@ -27,7 +27,7 @@ else:
             jetzt, hoch = (list(map(int, f.read().split())) + [0, 0])[:2]
             jetzt += d; hoch = max(hoch, jetzt)
             f.seek(0); f.truncate(); f.write(f"{jetzt} {hoch}")
-    zaehle(1); time.sleep(2); zaehle(-1)
+    zaehle(1); time.sleep(6); zaehle(-1)
     r = {"interessant": True, "score": 9, "grund": "stark", "nacktheit": False, "mehr_sehen": False}
 print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": json.dumps(r)}))
 EOF
@@ -68,12 +68,18 @@ A=http://127.0.0.1:18082/api
 fail=0
 curl -s -XPUT $A/settings -H 'content-type: application/json' -d '{"thumbnail":false,"parallel":5}' >/dev/null
 warte() { # bis $1 Clips bewertet sind
-  for i in $(seq 1 30); do
+  for i in $(seq 1 60); do
     n=$(curl -s $A/state | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["recent"]))'); [ "$n" -ge "$1" ] && return; sleep 1
   done
 }
 # 1. Poll legt „ab jetzt“ fest, 2. findet die vier Clips, 3. den fünften
-curl -s -XPOST $A/poll >/dev/null; sleep 2; curl -s -XPOST $A/poll >/dev/null; warte 4
+curl -s -XPOST $A/poll >/dev/null; sleep 2; curl -s -XPOST $A/poll >/dev/null; sleep 2
+# Szene C steckt noch in Sonnet → SzeneE (gleiche Szene) muss zurückgestellt werden, der Poll wartet nicht
+curl -s -XPOST $A/poll >/dev/null; sleep 2
+curl -s $A/state | python3 -c '
+import json,sys; d=json.load(sys.stdin); ids=[r["clip"]["id"] for r in d["recent"]]
+print("während der Prüfung:", ids, d["pruefung"]); assert "SzeneE" not in ids and d["pruefung"]["aktiv"] >= 1' || fail=1
+warte 4; sleep 1
 curl -s -XPOST $A/poll >/dev/null; warte 5
 curl -s $A/state | python3 -c '
 import json,sys

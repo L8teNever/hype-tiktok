@@ -155,13 +155,17 @@ async function refresh() {
 function renderStatus() {
   const d = state.data, rt = d.runtime || {};
   let dot = "on", text;
-  if (rt.running) { dot = "busy"; text = rt.phase || "prüft…"; }
+  const pr = d.pruefung || {};
+  // Sonnet prüft neben dem Poll weiter – Zahl immer mit anzeigen
+  const sonnet = pr.aktiv ? `${pr.modell || "sonnet"} prüft ${pr.aktiv} Clip${pr.aktiv === 1 ? "" : "s"}${pr.wartend ? ` · ${pr.wartend} warten` : ""}` : "";
+  if (rt.running) { dot = "busy"; text = [rt.phase || "prüft…", sonnet].filter(Boolean).join(" · "); }
   else if (!d.settings.enabled) { dot = ""; text = "Pausiert"; }
   else if (!d.settings.channels.length) { dot = ""; text = "Keine Kanäle eingetragen"; }
   else {
     text = `${d.settings.channels.length} Kanal${d.settings.channels.length === 1 ? "" : "e"}`;
     if (d.last_poll) text += ` · zuletzt ${ago(d.last_poll)}`;
-    if (rt.next_poll) text += ` · nächste Prüfung in ${Math.max(0, Math.round((rt.next_poll * 1000 - Date.now()) / 60000))} Min.`;
+    if (sonnet) { dot = "busy"; text = sonnet + " · " + text; }
+    if (rt.next_poll) text += ` · nächste Abfrage in ${Math.max(0, Math.round((rt.next_poll * 1000 - Date.now()) / 60000))} Min.`;
   }
   if (d.last_error && !rt.running) dot = "bad";
   $("status").innerHTML = `<span class="dot ${dot}"></span>${esc(text)}`;

@@ -401,8 +401,14 @@ async fn poll(app: &App, settings: &Settings) -> anyhow::Result<()> {
         anyhow::bail!("Claude ist nicht angemeldet – oben auf „Claude anmelden“");
     }
 
-    // 1) neue Clips aller Kanäle einsammeln
+    // 1) neue Clips aller Kanäle einsammeln (ohne die, die noch in der Prüfung stecken oder nach Fehlern pausieren)
     let now = now_unix();
+    let (unterwegs, pause, belegt): (Vec<Clip>, HashMap<String, u64>, usize) = {
+        let mut p = app.pruef.lock().unwrap();
+        p.fehlversuche.retain(|_, (_, ab)| *ab + 86400 > now);
+        let pause = p.fehlversuche.iter().map(|(id, (_, ab))| (id.clone(), *ab)).collect();
+        (p.unterwegs.values().cloned().collect(), pause, p.unterwegs.len())
+    };
     let mut fresh: Vec<Clip> = Vec::new();
     let mut errors = Vec::new();
     for login in &settings.channels {
@@ -427,15 +433,27 @@ async fn poll(app: &App, settings: &Settings) -> anyhow::Result<()> {
                     c.burst = times.iter().enumerate().filter(|(j, t)| *j != i && t.abs_diff(times[i]) <= 120).count() as u32;
                 }
                 let st = app.state.lock().unwrap();
-                fresh.extend(clips.into_iter().filter(|c| parse_rfc3339(&c.created_at).unwrap_or(now) >= since && !st.seen.contains_key(&c.id)));
+                fresh.extend(clips.into_iter().filter(|c| {
+                    parse_rfc3339(&c.created_at).unwrap_or(now) >= since
+                        && !st.seen.contains_key(&c.id)
+                        && !unterwegs.iter().any(|u| u.id == c.id)
+                        && pause.get(&c.id).is_none_or(|ab| *ab <= now)
+                }));
             }
             Err(e) => errors.push(format!("{login}: {e}")),
         }
     }
-    // doppelte raus (gleicher Clip in zwei Abfragen), älteste zuerst, gedeckelt
-    fresh.sort_by(|a, b| a.created_at.cmp(&b.created_at));
+    // gleiche Szene wie ein Clip, der gerade geprüft wird → nächstes Mal (dann greift `als_doppelt`), sonst zwei Treffer
+    let m_unterwegs: Vec<crate::moment::Moment> = unterwegs.iter().map(crate::moment::Moment::of).collect();
+    fresh.retain(|c| {
+        let m = crate::moment::Moment::of(c);
+        !m_unterwegs.iter().any(|u| crate::moment::gleich(u, &m))
+    });
+    // doppelte raus (gleicher Clip in zwei Abfragen), NEUESTE zuerst (Hype ist schnell vorbei), gedeckelt –
+    // auch durch die Schlange, damit nichts mehrfach durch den Vorfilter läuft
+    fresh.sort_by(|a, b| b.created_at.cmp(&a.created_at));
     fresh.dedup_by(|a, b| a.id == b.id);
-    fresh.truncate(MAX_PER_POLL);
+    fresh.truncate(MAX_PER_POLL.min(MAX_SCHLANGE.saturating_sub(belegt)));
     // mehrere Clips derselben Szene: der beste (Views, Länge) wird zuerst geprüft, die anderen hängen sich dran
     crate::moment::beste_zuerst(&mut fresh);
     app.twitch.fill_games(cfg, &mut fresh).await;
@@ -458,14 +476,19 @@ async fn poll(app: &App, settings: &Settings) -> anyhow::Result<()> {
                 verdicts.extend(v);
                 vorgefiltert[nr] = true;
             }
-            // nicht als gesehen markieren → nächster Poll versucht es nochmal
-            Ok((_, Err(e))) => errors.push(format!("Vorfilter: {e}")),
+            // nicht als gesehen markieren → später nochmal (mit Pause, nach MAX_VERSUCHE aufgeben)
+            Ok((nr, Err(e))) => {
+                let ids: Vec<String> = fresh.chunks(BATCH).nth(nr).unwrap_or_default().iter().map(|c| c.id.clone()).collect();
+                fehlschlag(app, &ids);
+                errors.push(format!("Vorfilter: {e}"));
+            }
             Err(e) => errors.push(format!("Vorfilter abgebrochen: {e}")),
         }
     }
 
-    // 3) Sonnet prüft die Kandidaten parallel. Clips derselben Szene bilden eine Gruppe und laufen darin nacheinander
+    // 3) Kandidaten in die Sonnet-Schlange. Clips derselben Szene bilden eine Gruppe und laufen darin nacheinander
     //    (bester zuerst) – sonst würden zwei Clips einer Szene gleichzeitig geprüft und beide zum Treffer.
+    //    Die Prüfung läuft unabhängig weiter; der nächste Poll wartet nicht auf sie.
     let mut gruppen: Vec<Vec<usize>> = Vec::new();
     for (i, clip) in fresh.iter().enumerate() {
         if !vorgefiltert[i / BATCH] {
@@ -483,50 +506,26 @@ async fn poll(app: &App, settings: &Settings) -> anyhow::Result<()> {
         }
     }
     save(app);
-    let plaetze = Arc::new(tokio::sync::Semaphore::new(settings.parallel.clamp(1, PARALLEL_MAX) as usize));
-    let mut pruefungen = tokio::task::JoinSet::new();
-    for gruppe in gruppen {
-        let (app, settings, fresh, plaetze) = (app.clone(), settings.clone(), fresh.clone(), plaetze.clone());
-        let v1s: Vec<Option<Verdict>> = gruppe.iter().map(|&i| verdicts.get(&fresh[i].id).cloned()).collect();
-        pruefungen.spawn(async move {
-            let mut fehler = Vec::new();
-            for (&i, v1) in gruppe.iter().zip(v1s) {
-                let clip = &fresh[i];
-                let mut entry = Entry::neu(clip, v1);
-                if als_doppelt(&app, clip, &mut entry) {
-                    continue;
-                }
-                let res = {
-                    let Ok(_platz) = plaetze.acquire().await else { break };
-                    let n = settings.parallel.clamp(1, PARALLEL_MAX) as usize - plaetze.available_permits();
-                    phase(&app, &if n > 1 {
-                        format!("{} prüft {n} Clips gleichzeitig", app.cfg.stage2_model)
-                    } else {
-                        format!("{} schaut sich „{}“ an", app.cfg.stage2_model, clip.title)
-                    });
-                    let geschwister = crate::moment::geschwister(clip, &fresh);
-                    stage2(&app, &settings, clip, &geschwister).await
-                };
-                match res {
-                    Ok(v2) => {
-                        entry.hit = v2.interessant;
-                        entry.stage2 = Some(v2);
-                        eintragen(&app, &settings, entry);
-                    }
-                    // nicht als gesehen markieren → nächster Poll prüft nochmal
-                    Err(e) => fehler.push(format!("Prüfung „{}“: {e}", clip.title)),
-                }
-                save(&app);
+    {
+        let mut p = app.pruef.lock().unwrap();
+        for gruppe in gruppen {
+            let clips: Vec<(Clip, Option<Verdict>, Vec<Clip>)> = gruppe
+                .iter()
+                .map(|&i| {
+                    let c = &fresh[i];
+                    (c.clone(), verdicts.get(&c.id).cloned(), crate::moment::geschwister(c, &fresh).into_iter().cloned().collect())
+                })
+                .collect();
+            for (c, ..) in &clips {
+                p.unterwegs.insert(c.id.clone(), c.clone());
             }
-            fehler
-        });
-    }
-    while let Some(r) = pruefungen.join_next().await {
-        match r {
-            Ok(f) => errors.extend(f),
-            Err(e) => errors.push(format!("Prüfung abgebrochen: {e}")),
+            let neuest = clips.iter().filter_map(|(c, ..)| parse_rfc3339(&c.created_at)).max().unwrap_or(0);
+            p.schlange.push(Gruppe { neuest, clips });
         }
+        // Fehler der Prüfungen seit dem letzten Poll mit anzeigen
+        errors.append(&mut p.fehler);
     }
+    pumpen(app);
 
     let mut st = app.state.lock().unwrap();
     let cutoff = now.saturating_sub(KEEP_SEEN_S);
@@ -536,6 +535,139 @@ async fn poll(app: &App, settings: &Settings) -> anyhow::Result<()> {
     st.since.retain(|k, _| settings.channels.contains(k));
     drop(st);
     if errors.is_empty() { Ok(()) } else { anyhow::bail!(errors.join(" · ")) }
+}
+
+// ---------- Sonnet-Schlange ----------
+
+/// Sonnet-Prüfungen laufen neben der Poll-Schleife: neue Clips rücken sofort nach, statt auf die ganze Runde zu warten
+#[derive(Default)]
+pub struct Pruefung {
+    /// Clips in der Schlange oder gerade in Prüfung (noch nicht in `seen`) – nicht noch einmal holen
+    unterwegs: HashMap<String, Clip>,
+    schlange: Vec<Gruppe>,
+    aktiv: usize,
+    /// fehlgeschlagen: Clip → (Versuche, nächster Versuch frühestens)
+    fehlversuche: HashMap<String, (u32, u64)>,
+    /// Prüf-Fehler seit dem letzten Poll (landen dann in `last_error`)
+    fehler: Vec<String>,
+}
+
+struct Gruppe {
+    /// neuester Clip der Gruppe (Unix-Sekunden) – neueste Szene kommt zuerst dran
+    neuest: u64,
+    /// (Clip, Haiku-Urteil, Geschwister derselben Szene)
+    clips: Vec<(Clip, Option<Verdict>, Vec<Clip>)>,
+}
+
+/// höchstens so viele Clips warten auf Sonnet (sonst holt der Poll erstmal keine neuen)
+const MAX_SCHLANGE: usize = 120;
+/// nach so vielen Fehlversuchen wird ein Clip nicht mehr geprüft
+const MAX_VERSUCHE: u32 = 3;
+/// Pause nach einem Fehlversuch (mal Anzahl der Versuche)
+const VERSUCH_PAUSE_S: u64 = 600;
+
+/// Zahlen für die Oberfläche: (gerade in Prüfung, wartend)
+pub fn pruef_stand(app: &App) -> (usize, usize) {
+    let p = app.pruef.lock().unwrap();
+    (p.aktiv, p.schlange.iter().map(|g| g.clips.len()).sum())
+}
+
+/// freie Plätze (Einstellung `parallel`) mit den neuesten wartenden Szenen füllen
+fn pumpen(app: &App) {
+    let parallel = app.state.lock().unwrap().settings.parallel.clamp(1, PARALLEL_MAX) as usize;
+    loop {
+        let gruppe = {
+            let mut p = app.pruef.lock().unwrap();
+            if p.aktiv >= parallel || p.schlange.is_empty() {
+                return;
+            }
+            let i = (0..p.schlange.len()).max_by_key(|&i| p.schlange[i].neuest).unwrap_or(0);
+            p.aktiv += 1;
+            p.schlange.swap_remove(i)
+        };
+        let platz = Platz { app: app.clone(), ids: gruppe.clips.iter().map(|(c, ..)| c.id.clone()).collect() };
+        tokio::spawn(async move {
+            pruefe_gruppe(&platz.app, gruppe).await;
+            drop(platz);
+        });
+    }
+}
+
+/// belegter Prüf-Platz – gibt ihn beim Ende (auch bei Panik/Abbruch) frei und rückt die nächste Szene nach
+struct Platz {
+    app: App,
+    ids: Vec<String>,
+}
+
+impl Drop for Platz {
+    fn drop(&mut self) {
+        {
+            let mut p = self.app.pruef.lock().unwrap_or_else(|e| e.into_inner());
+            p.aktiv = p.aktiv.saturating_sub(1);
+            for id in &self.ids {
+                p.unterwegs.remove(id);
+            }
+        }
+        pumpen(&self.app);
+    }
+}
+
+async fn pruefe_gruppe(app: &App, gruppe: Gruppe) {
+    for (clip, v1, geschwister) in gruppe.clips {
+        let settings = app.state.lock().unwrap().settings.clone();
+        let mut entry = Entry::neu(&clip, v1);
+        if als_doppelt(app, &clip, &mut entry) {
+            continue;
+        }
+        let geschwister: Vec<&Clip> = geschwister.iter().collect();
+        match stage2(app, &settings, &clip, &geschwister).await {
+            Ok(v2) => {
+                entry.hit = v2.interessant;
+                entry.stage2 = Some(v2);
+                eintragen(app, &settings, entry);
+                app.pruef.lock().unwrap().fehlversuche.remove(&clip.id);
+            }
+            // nicht als gesehen markieren → später nochmal (mit Pause)
+            Err(e) => {
+                tracing::warn!("Prüfung {}: {e}", clip.id);
+                app.pruef.lock().unwrap().fehler.push(format!("Prüfung „{}“: {e}", clip.title));
+                fehlschlag(app, std::slice::from_ref(&clip.id));
+            }
+        }
+        save(app);
+    }
+}
+
+/// Fehlversuch merken: Pause bis zum nächsten Versuch, nach MAX_VERSUCHE gilt der Clip als gesehen
+fn fehlschlag(app: &App, ids: &[String]) {
+    let now = now_unix();
+    let aufgeben: Vec<String> = {
+        let mut p = app.pruef.lock().unwrap();
+        let n = p.fehler.len();
+        if n > 5 {
+            p.fehler.drain(..n - 5);
+        }
+        let mut weg = Vec::new();
+        for id in ids {
+            let e = p.fehlversuche.entry(id.clone()).or_insert((0, 0));
+            e.0 += 1;
+            e.1 = now + VERSUCH_PAUSE_S * u64::from(e.0);
+            if e.0 >= MAX_VERSUCHE {
+                weg.push(id.clone());
+            }
+        }
+        for id in &weg {
+            p.fehlversuche.remove(id);
+        }
+        weg
+    };
+    if !aufgeben.is_empty() {
+        tracing::warn!("{} Clip(s) nach {MAX_VERSUCHE} Fehlversuchen aufgegeben", aufgeben.len());
+        let mut st = app.state.lock().unwrap();
+        for id in aufgeben {
+            st.seen.insert(id, now);
+        }
+    }
 }
 
 impl Entry {
@@ -824,6 +956,7 @@ Antwortformat:\n{{\"interessant\": true|false, \"score\": 0-10, \"grund\": \"1�
 
 pub async fn get_state(State(app): State<App>) -> Json<Value> {
     let rt = app.runtime.lock().unwrap().clone();
+    let pruef = pruef_stand(&app);
     let st = app.state.lock().unwrap();
     // dazu, was beim Posten als Beschreibung/Hashtags rausginge (wie im Upload berechnet)
     let hits: Vec<Value> = st
@@ -847,6 +980,7 @@ pub async fn get_state(State(app): State<App>) -> Json<Value> {
         "last_error": st.last_error,
         "seen": st.seen.len(),
         "runtime": rt,
+        "pruefung": {"aktiv": pruef.0, "wartend": pruef.1, "modell": app.cfg.stage2_model},
         "twitch_configured": Twitch::configured(&app.cfg),
         "tiktok": {"configured": crate::tiktok::configured(&app.cfg), "connected": crate::tiktok::connected(&app),
                    "ready": crate::tiktok::ready(&app), "web": crate::tiktok_web::status_json(&app),
@@ -923,6 +1057,9 @@ pub async fn put_settings(State(app): State<App>, Json(body): Json<SettingsBody>
     }
     save(&app);
     app.wake.notify_one();
+    // TikTok-Arbeiter wartet evtl. aufs Tageslimit → neue Grenze sofort prüfen
+    app.tiktok_wake.notify_one();
+    pumpen(&app);
     Ok(get_state(State(app)).await)
 }
 

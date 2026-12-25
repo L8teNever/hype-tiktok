@@ -92,7 +92,7 @@ fall gut gepostet_privat 1
 curl -s $A/state | python3 -c 'import json,sys; assert len(json.load(sys.stdin)["lehren"])==1' || { echo "  ✗ Lehre fehlt"; fail=1; }
 fall neu gepostet_privat 2
 grep -q "neu 1 nur_jn" "$T/opus.log" || { echo "  ✗ 2. Runde durfte noch umbauen"; fail=1; }
-curl -s $A/state | python3 -c 'import json,sys; d=json.load(sys.stdin); r=[x for x in d["recent"] if x["clip"]["id"]=="AutoClip1"][0]; b=r["stage2"]["bild"]; print("    neues Bild:", b["layout"], b["text"]); assert b["layout"]=="ganz" and b["text"]=="Er fällt"' || fail=1
+curl -s $A/state | python3 -c 'import json,sys; d=json.load(sys.stdin); r=[x for x in d["recent"] if x["clip"]["id"]=="AutoClip1"][0]; b=r["stage2"]["bild"]; print("    neues Bild:", b["layout"]); assert b["layout"]=="ganz" and "text" not in b' || fail=1
 fall muell abgelehnt 1
 fall kein_claude abgelehnt 1
 fall nein abgelehnt 1
