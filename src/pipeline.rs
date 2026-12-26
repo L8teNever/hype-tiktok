@@ -220,7 +220,7 @@ fn is_zero(n: &u32) -> bool {
     *n == 0
 }
 
-/// Stand eines TikTok-Uploads: wartet → laedt → schneidet → hochladen → im_postfach/hochgeladen | fehler
+/// Stand eines TikTok-Uploads: wartet → laedt → schneidet → (prueft) → bereit → hochladen → im_postfach/hochgeladen | fehler
 #[derive(Clone, Serialize, Deserialize, Default)]
 pub struct TikTokJob {
     pub status: String,
@@ -245,7 +245,7 @@ impl TikTokJob {
 
     /// noch nicht fertig (wartet oder läuft)
     pub fn busy(&self) -> bool {
-        matches!(self.status.as_str(), "wartet" | "laedt" | "schneidet" | "prueft" | "hochladen")
+        matches!(self.status.as_str(), "wartet" | "laedt" | "schneidet" | "prueft" | "bereit" | "hochladen")
     }
 }
 
@@ -1247,7 +1247,7 @@ pub async fn delete_hit(State(app): State<App>, Path(id): Path<String>) -> Resul
         let mut st = app.state.lock().unwrap();
         let busy = st.hits.iter().any(|h| h.clip.id == id && h.tiktok.as_ref().is_some_and(|j| j.busy() && j.status != "wartet"));
         if busy {
-            return Err((StatusCode::CONFLICT, "Der Clip wird gerade zu TikTok hochgeladen – danach löschen.".into()));
+            return Err((StatusCode::CONFLICT, "Der Clip wird gerade für TikTok vorbereitet oder hochgeladen – danach löschen.".into()));
         }
         st.hits.retain(|h| h.clip.id != id);
         st.recent.retain(|e| e.clip.id != id);

@@ -89,6 +89,10 @@
   (meiste Views zuerst) bzw. werden wie `unterwegs`-Szenen zurückgestellt; Sonnet bekommt die Nachbar-Treffer nummeriert (Abstand,
   Länge, deren eigenes `grund`, gesäubert per `clean_lehre`, nie Titel) und darf `gleiche_szene_wie: Nr` sagen → `parse_gleich`
   (nur Nummer aus der Liste) → `doppelt_merken`. Test: `scripts/test/e2e-moment.sh`.
+- TikTok-Worker (`tiktok::run_worker`): `VORBEREITER` (3) Schleifen bereiten gleichzeitig vor (`naechster` markiert unter dem Lock als
+  `laedt` → `vorbereiten`: laden, kürzen, rendern, Endkontrolle → Status `bereit`), EIN `hochlader` postet nacheinander (nie zwei Uploads
+  gleichzeitig). Höchstens `BEREIT_MAX` (2) fertige Videos auf Vorrat; Tageslimit zählt Hochgeladenes + alles in Arbeit; „Jetzt posten“
+  geht an beidem vorbei. Dateien je Clip `work/render/<id>.src.mp4`/`.tiktok.mp4`; nach Neustart alles Angefangene zurück auf `wartet`.
 - Hochgeladen (`pipeline::UPLOADED`) → `sweep_posted` nimmt den Treffer aus `hits` (nach jedem Upload und beim Start),
   merkt ihn in `posted` (7 Tage, zählt fürs Tageslimit `uploads_last_day`) und hängt den Job an den Verlauf-Eintrag.
   „Entfernen“ (mit Rückfrage) löscht Treffer, Verlauf-Eintrag, Vorschau und Render-Reste; ID bleibt in `seen`; 409 während des Uploads.

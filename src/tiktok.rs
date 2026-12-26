@@ -4,7 +4,7 @@
 //! TikTok erlaubt höchstens 5 offene Entwürfe pro 24 Stunden – deshalb gibt es ein Tageslimit.
 
 use std::collections::HashMap;
-use std::path::Path as FsPath;
+use std::path::{Path as FsPath, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
@@ -320,7 +320,47 @@ fn set_job(app: &App, id: &str, status: &str, detail: &str) {
     }
 }
 
-/// Schleife: nimmt wartende Treffer nacheinander ab (immer nur einen gleichzeitig)
+/// So viele Videos werden gleichzeitig vorbereitet (laden, kürzen, rendern, Endkontrolle). Hochgeladen wird immer einzeln.
+const VORBEREITER: usize = 3;
+/// So viele fertige Videos dürfen auf den Upload warten, bevor nichts Neues mehr vorbereitet wird.
+const BEREIT_MAX: usize = 2;
+/// weckt den Hochlader, sobald ein Video fertig vorbereitet ist
+static BEREIT: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// Tagesgrenze: API höchstens 5 offene Entwürfe; Browser = Einstellung (1–500), gilt auch für den Knopf.
+fn tagesgrenze(app: &App, web: bool) -> u32 {
+    if web { app.state.lock().unwrap().settings.tiktok_max_day.clamp(1, crate::tiktok_web::MAX_PER_DAY) } else { MAX_PER_DAY }
+}
+
+fn dateien(app: &App, id: &str) -> (PathBuf, PathBuf) {
+    let dir = app.cfg.work_dir().join("render");
+    let id = safe_id(id);
+    (dir.join(format!("{id}.src.mp4")), dir.join(format!("{id}.tiktok.mp4")))
+}
+
+async fn aufraeumen(app: &App, id: &str) {
+    let (src, out) = dateien(app, id);
+    let _ = tokio::fs::remove_file(&src).await;
+    let _ = tokio::fs::remove_file(&out).await;
+}
+
+/// Fehler am Job vermerken; Fehlversuche nicht stur wiederholen (fällt bei TikTok auf): nach 2 in Folge Automatik aus
+fn fehler_merken(app: &App, id: &str, e: &anyhow::Error) {
+    tracing::warn!("TikTok-Upload {id}: {e:#}");
+    let mut detail = format!("{e:#}");
+    let fails = FAILS.fetch_add(1, Ordering::Relaxed) + 1;
+    let blocked = e.downcast_ref::<crate::tiktok_web::ScriptError>().is_some_and(|s| s.code == "captcha" || s.code == "nicht_angemeldet");
+    if fails >= 2 || blocked {
+        let mut st = app.state.lock().unwrap();
+        if st.settings.tiktok_auto {
+            st.settings.tiktok_auto = false;
+            detail.push_str(" – automatischer Upload wurde pausiert");
+        }
+    }
+    set_job(app, id, "fehler", &detail);
+}
+
+/// Start: Vorbereiter (mehrere gleichzeitig) + ein Hochlader (immer nur ein Upload gleichzeitig)
 pub async fn run_worker(app: App) {
     // yt-dlp veraltet schnell (Twitch ändert gern etwas): Kopie auf dem Volume, die sich beim Start selbst aktualisiert
     let bin = prepare_ytdlp(&app).await;
@@ -337,59 +377,116 @@ pub async fn run_worker(app: App) {
     }
     // schon hochgeladene Treffer (auch von vor diesem Update) aus der Liste nehmen
     sweep_posted(&app).await;
+    for _ in 0..VORBEREITER {
+        tokio::spawn(vorbereiter(app.clone()));
+    }
+    hochlader(app).await;
+}
+
+/// Nächsten wartenden Treffer zum Vorbereiten nehmen und gleich als „laedt“ markieren (damit ihn kein zweiter nimmt).
+/// „Jetzt posten“ zuerst und immer; sonst die älteste – aber nur, solange nicht schon genug fertige Videos warten
+/// und das Tageslimit (hochgeladen + schon in Arbeit) noch Platz hat.
+fn naechster(app: &App) -> Option<(crate::twitch::Clip, bool)> {
+    let bereit_app = ready(app);
+    let web = crate::tiktok_web::connected(app);
+    let max = tagesgrenze(app, web);
+    let mut st = app.state.lock().unwrap();
+    let status = |h: &pipeline::Entry, s: &[&str]| h.tiktok.as_ref().is_some_and(|j| s.contains(&j.status.as_str()));
+    let sofort = st.hits.iter().rev().position(|h| h.tiktok.as_ref().is_some_and(|j| j.status == "wartet" && j.sofort));
+    let nr = match sofort {
+        Some(n) => n,
+        None => {
+            let n = st.hits.iter().rev().position(|h| status(h, &["wartet"]))?;
+            if !bereit_app {
+                // unten als Fehler vermerkt
+            } else if st.hits.iter().filter(|h| status(h, &["bereit"])).count() >= BEREIT_MAX {
+                return None;
+            } else {
+                let in_arbeit = st.hits.iter().filter(|h| status(h, &["laedt", "schneidet", "prueft", "bereit", "hochladen"])).count() as u32;
+                if uploads_last_day(&st) + in_arbeit >= max {
+                    let text = format!("Tageslimit erreicht ({max} in 24 h) – geht später automatisch weiter");
+                    if let Some(j) = st.hits.iter_mut().rev().nth(n).and_then(|h| h.tiktok.as_mut()).filter(|j| j.detail != text) {
+                        j.detail = text;
+                    }
+                    return None;
+                }
+            }
+            n
+        }
+    };
+    let h = st.hits.iter_mut().rev().nth(nr)?;
+    let j = h.tiktok.as_mut()?;
+    j.at = now_unix();
+    if !bereit_app {
+        j.status = "fehler".into();
+        j.detail = "TikTok ist nicht verbunden".into();
+        return None;
+    }
+    j.status = "laedt".into();
+    j.detail = "wird vorbereitet".into();
+    Some((h.clip.clone(), j.auto))
+}
+
+/// Schleife: bereitet wartende Treffer vor (mehrere dieser Schleifen laufen nebeneinander)
+async fn vorbereiter(app: App) {
     loop {
+        let Some((clip, auto)) = naechster(&app) else {
+            let _ = tokio::time::timeout(Duration::from_secs(20), app.tiktok_wake.notified()).await;
+            continue;
+        };
+        match vorbereiten(&app, &clip, auto).await {
+            Ok(None) => {
+                set_job(&app, &clip.id, "bereit", "fertig – wird gleich hochgeladen");
+                BEREIT.notify_one();
+            }
+            Ok(Some(grund)) => {
+                FAILS.store(0, Ordering::Relaxed);
+                set_job(&app, &clip.id, "abgelehnt", &format!("Endkontrolle: {grund}"));
+                aufraeumen(&app, &clip.id).await;
+            }
+            Err(e) => {
+                fehler_merken(&app, &clip.id, &e);
+                aufraeumen(&app, &clip.id).await;
+            }
+        }
+        pipeline::save_state(&app);
+    }
+}
+
+/// Schleife: lädt fertig vorbereitete Videos hoch – immer nur eins gleichzeitig
+async fn hochlader(app: App) {
+    loop {
+        let web = crate::tiktok_web::connected(&app);
+        let max = tagesgrenze(&app, web);
         let next = {
             let st = app.state.lock().unwrap();
-            let wartet = |h: &&pipeline::Entry, sofort: bool| h.tiktok.as_ref().is_some_and(|j| j.status == "wartet" && (!sofort || j.sofort));
-            // „Jetzt posten“ zuerst, sonst die älteste
-            st.hits.iter().rev().find(|h| wartet(h, true)).or_else(|| st.hits.iter().rev().find(|h| wartet(h, false))).map(|h| h.clip.clone())
+            let bereit = |h: &&pipeline::Entry, sofort: bool| h.tiktok.as_ref().is_some_and(|j| j.status == "bereit" && (!sofort || j.sofort));
+            // „Jetzt posten“ zuerst (im Browser-Modus am Tageslimit vorbei), sonst das älteste
+            let voll = uploads_last_day(&st) >= max;
+            st.hits
+                .iter()
+                .rev()
+                .find(|h| bereit(h, true) && (web || !voll))
+                .or_else(|| st.hits.iter().rev().find(|h| bereit(h, false) && !voll))
+                .map(|h| h.clip.clone())
         };
         let Some(clip) = next else {
-            let _ = tokio::time::timeout(Duration::from_secs(120), app.tiktok_wake.notified()).await;
+            let _ = tokio::time::timeout(Duration::from_secs(30), BEREIT.notified()).await;
             continue;
         };
-        if !ready(&app) {
-            set_job(&app, &clip.id, "fehler", "TikTok ist nicht verbunden");
-            pipeline::save_state(&app);
-            continue;
-        }
-        let web = crate::tiktok_web::connected(&app);
-        // API: TikTok nimmt nicht mehr als 5 offene Entwürfe pro Tag; Browser: Einstellung (1–500), gilt auch für den Knopf,
-        // außer „Jetzt posten“ (nur Browser – die API-Grenze ist TikToks eigene)
-        let max = if web { app.state.lock().unwrap().settings.tiktok_max_day.clamp(1, crate::tiktok_web::MAX_PER_DAY) } else { MAX_PER_DAY };
-        let sofort = app.state.lock().unwrap().hits.iter().find(|h| h.clip.id == clip.id).and_then(|h| h.tiktok.as_ref()).is_some_and(|j| j.sofort);
-        if !(sofort && web) && uploads_last_day(&app.state.lock().unwrap()) >= max {
-            set_job(&app, &clip.id, "wartet", &format!("Tageslimit erreicht ({max} in 24 h) – geht später automatisch weiter"));
-            pipeline::save_state(&app);
-            let _ = tokio::time::timeout(Duration::from_secs(1800), app.tiktok_wake.notified()).await;
-            continue;
-        }
-        let auto = app.state.lock().unwrap().hits.iter().find(|h| h.clip.id == clip.id).and_then(|h| h.tiktok.as_ref()).is_some_and(|j| j.auto);
-        let res = process(&app, &clip, auto).await;
-        match res {
+        match hochladen(&app, &clip).await {
             Ok((status, detail)) => {
                 FAILS.store(0, Ordering::Relaxed);
                 set_job(&app, &clip.id, &status, &detail)
             }
-            Err(e) => {
-                tracing::warn!("TikTok-Upload {}: {e:#}", clip.id);
-                let mut detail = format!("{e:#}");
-                // Fehlversuche nicht stur wiederholen (fällt bei TikTok auf): nach 2 Fehlern in Folge Automatik aus
-                let fails = FAILS.fetch_add(1, Ordering::Relaxed) + 1;
-                let blocked = e.downcast_ref::<crate::tiktok_web::ScriptError>().is_some_and(|s| s.code == "captcha" || s.code == "nicht_angemeldet");
-                if fails >= 2 || blocked {
-                    let mut st = app.state.lock().unwrap();
-                    if st.settings.tiktok_auto {
-                        st.settings.tiktok_auto = false;
-                        detail.push_str(" – automatischer Upload wurde pausiert");
-                    }
-                }
-                set_job(&app, &clip.id, "fehler", &detail)
-            }
+            Err(e) => fehler_merken(&app, &clip.id, &e),
         }
+        aufraeumen(&app, &clip.id).await;
         pipeline::save_state(&app);
         // auf TikTok gelandet → raus aus den Treffern (Ergebnis steht dann im Verlauf)
         sweep_posted(&app).await;
+        // Platz frei → nächstes Video vorbereiten
+        app.tiktok_wake.notify_one();
     }
 }
 
@@ -429,42 +526,38 @@ pub fn safe_id(id: &str) -> String {
     id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect()
 }
 
-async fn process(app: &App, clip: &crate::twitch::Clip, auto: bool) -> anyhow::Result<(String, String)> {
-    let dir = app.cfg.work_dir().join("render");
-    tokio::fs::create_dir_all(&dir).await?;
-    let id = safe_id(&clip.id);
-    let src = dir.join(format!("{id}.src.mp4"));
-    let out = dir.join(format!("{id}.tiktok.mp4"));
-    let res = async {
-        let report = |status: &str, detail: &str| set_job(app, &clip.id, status, detail);
-        if auto {
-            // Auto-Modus: Opus schaut sich das fertige Video an, bevor es rausgeht (abgelehnt ist kein Fehler)
-            let q = fetch_source(app, clip, &src, &out, &report).await?;
-            let ergebnis = endkontrolle(app, clip, &src, &out, &q, &report).await;
-            if let Some(grund) = ergebnis? {
-                return Ok(("abgelehnt".to_string(), format!("Endkontrolle: {grund}")));
-            }
-        } else {
-            fetch_and_render(app, clip, &src, &out, &report).await?;
-        }
-        if crate::tiktok_web::connected(app) {
-            let (idee, privat) = {
-                let st = app.state.lock().unwrap();
-                let idee = st.hits.iter().find(|h| h.clip.id == clip.id).and_then(|h| h.stage2.as_ref()).map(|v| v.tiktok_idee.clone()).unwrap_or_default();
-                (idee, st.settings.tiktok_privat)
-            };
-            let (text, tags) = crate::tiktok_web::caption(clip, &idee);
-            set_job(app, &clip.id, "hochladen", if privat { "wird gepostet (Nur ich)" } else { "wird öffentlich gepostet" });
-            crate::tiktok_web::upload(app, &out, &text, &tags, privat).await
-        } else {
-            set_job(app, &clip.id, "hochladen", "wird zu TikTok hochgeladen");
-            upload(app, &out).await
-        }
+/// Laden, rendern und (Auto-Modus) Endkontrolle. Ok(None) = Video liegt fertig da, Ok(Some(grund)) = abgelehnt.
+async fn vorbereiten(app: &App, clip: &crate::twitch::Clip, auto: bool) -> anyhow::Result<Option<String>> {
+    let (src, out) = dateien(app, &clip.id);
+    tokio::fs::create_dir_all(app.cfg.work_dir().join("render")).await?;
+    let report = |status: &str, detail: &str| set_job(app, &clip.id, status, detail);
+    if auto {
+        // Auto-Modus: Opus schaut sich das fertige Video an, bevor es rausgeht (abgelehnt ist kein Fehler)
+        let q = fetch_source(app, clip, &src, &out, &report).await?;
+        endkontrolle(app, clip, &src, &out, &q, &report).await
+    } else {
+        fetch_and_render(app, clip, &src, &out, &report).await?;
+        Ok(None)
     }
-    .await;
-    let _ = tokio::fs::remove_file(&src).await;
-    let _ = tokio::fs::remove_file(&out).await;
-    res
+}
+
+/// Das fertig vorbereitete Video posten (Browser-Modus) bzw. als Entwurf hochladen (API)
+async fn hochladen(app: &App, clip: &crate::twitch::Clip) -> anyhow::Result<(String, String)> {
+    let (_, out) = dateien(app, &clip.id);
+    anyhow::ensure!(out.exists(), "fertiges Video fehlt – bitte nochmal einreihen");
+    if crate::tiktok_web::connected(app) {
+        let (idee, privat) = {
+            let st = app.state.lock().unwrap();
+            let idee = st.hits.iter().find(|h| h.clip.id == clip.id).and_then(|h| h.stage2.as_ref()).map(|v| v.tiktok_idee.clone()).unwrap_or_default();
+            (idee, st.settings.tiktok_privat)
+        };
+        let (text, tags) = crate::tiktok_web::caption(clip, &idee);
+        set_job(app, &clip.id, "hochladen", if privat { "wird gepostet (Nur ich)" } else { "wird öffentlich gepostet" });
+        crate::tiktok_web::upload(app, &out, &text, &tags, privat).await
+    } else {
+        set_job(app, &clip.id, "hochladen", "wird zu TikTok hochgeladen");
+        upload(app, &out).await
+    }
 }
 
 /// geladene Quelle: Ausschnitt (fast schwarzes Bild), Untertitel und Piep-Stellen – für einen oder mehrere Renderläufe

@@ -225,7 +225,7 @@ function renderHits() {
 const TT_LABEL = { wartet: "⏳ wartet", laedt: "⬇️ lädt Clip", schneidet: "✂️ schneidet", hochladen: "⬆️ lädt hoch",
   im_postfach: "✅ im TikTok-Postfach", hochgeladen: "✅ hochgeladen", gepostet: "✅ gepostet",
   gepostet_privat: "🔒 gepostet (Nur ich)", fehler: "⚠️ Fehler",
-  prueft: "🔎 Opus prüft", abgelehnt: "🚫 abgelehnt" };
+  prueft: "🔎 Opus prüft", bereit: "📦 fertig, gleich dran", abgelehnt: "🚫 abgelehnt" };
 
 // eigener Schnitt aus dem Stream: der wird statt des Clips gepostet
 function cutLine(c) {
@@ -398,7 +398,7 @@ function ttButton(h) {
   // wartet (z. B. Tageslimit) → „Jetzt posten“ zieht ihn vor, am Limit vorbei (nur Browser-Modus)
   if (j && j.status === "wartet" && !j.sofort && (tt.web || {}).connected)
     return `<button class="tt-go" data-tt="${esc(h.clip.id)}" data-sofort="1" title="Sofort posten, ohne aufs Tageslimit zu warten">⚡ Jetzt posten</button>`;
-  if (j && ["wartet", "laedt", "schneidet", "prueft", "hochladen"].includes(j.status)) return "";
+  if (j && ["wartet", "laedt", "schneidet", "prueft", "bereit", "hochladen"].includes(j.status)) return "";
   // Endkontrolle sagte nein → trotzdem posten: ohne Kontrolle, sofort dran (am Tageslimit vorbei nur im Browser-Modus)
   if (j && j.status === "abgelehnt") {
     const web = (tt.web || {}).connected;
