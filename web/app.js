@@ -150,6 +150,7 @@ async function refresh() {
   renderTikTok();
   refreshVpn();
   refreshHelfer();
+  refreshNvidia();
   if (!state.settingsDirty) fillSettings();
 }
 
@@ -573,6 +574,46 @@ $("helfer-copy").onclick = async () => {
 $("helfer-neu").onclick = async () => {
   if (!confirm("Neuen Schlüssel erzeugen? Der PC-Helfer braucht dann den neuen, der alte gilt nicht mehr.")) return;
   try { $("helfer-token").value = (await api("/helfer/token", { method: "POST" })).token; } catch (err) { alert(err.message); }
+};
+
+// ---------- NVIDIA-Untertitel (gehostetes Whisper, Schlüssel bleibt auf dem Server) ----------
+function renderNvidia(n) {
+  const info = $("nv-info");
+  info.classList.remove("ok", "bad");
+  const l = n.letzte;
+  const letzte = l ? ` · ${l.text} (vor ${Math.max(1, Math.round(l.vor_s / 60))} min)` : "";
+  if (n.gesetzt) {
+    info.textContent = n.pause_s ? `Pause wegen Anfragelimit (noch ${Math.ceil(n.pause_s / 60)} min) – solange PC-Helfer${letzte}`
+      : `Eingerichtet ✓${letzte}`;
+    info.classList.add(l && !l.ok ? "bad" : "ok");
+  } else {
+    info.textContent = "Nicht eingerichtet – Untertitel nur über den PC-Helfer.";
+  }
+  $("nv-remove").classList.toggle("hidden", !n.gesetzt);
+  $("nv-key").placeholder = n.gesetzt ? "gespeichert – nur zum Ändern neu eingeben" : "nvapi-…";
+  if (document.activeElement !== $("nv-sprache")) $("nv-sprache").value = n.sprache || "multi";
+}
+
+async function refreshNvidia() {
+  try { renderNvidia(await api("/nvidia")); } catch { /* nächster Durchlauf */ }
+}
+
+$("nv-save").onclick = async () => {
+  const b = $("nv-save");
+  b.disabled = true; b.textContent = "Teste …";
+  try {
+    renderNvidia(await api("/nvidia", { method: "POST", body: { key: $("nv-key").value.trim(), sprache: $("nv-sprache").value } }));
+    $("nv-key").value = "";
+  } catch (err) {
+    $("nv-info").textContent = err.message;
+    $("nv-info").classList.add("bad");
+  } finally {
+    b.disabled = false; b.textContent = "Speichern & testen";
+  }
+};
+$("nv-remove").onclick = async () => {
+  if (!confirm("NVIDIA-Schlüssel entfernen? Untertitel gibt es dann nur noch über den PC-Helfer.")) return;
+  try { renderNvidia(await api("/nvidia", { method: "DELETE" })); } catch (err) { alert(err.message); }
 };
 
 $("ttw-logout").onclick = async () => {

@@ -39,13 +39,13 @@ button.small { min-height: 34px; padding: 0 12px; font-size: 13px; border-radius
 button.icon { width: var(--tap); padding: 0; flex: none; font-size: 17px; }
 
 /* ---------- Formulare ---------- */
-input, textarea { width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--line2); border-radius: var(--r-sm);
+input, textarea, select { width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--line2); border-radius: var(--r-sm);
   padding: 11px 13px; font: inherit; font-size: 16px; /* 16 px: iOS zoomt sonst beim Antippen */ }
 textarea { resize: vertical; line-height: 1.45; }
-input:focus, textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(145,71,255,.25); }
+input:focus, textarea:focus, select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(145,71,255,.25); }
 label { display: block; margin: 0 0 16px; font-weight: 600; font-size: 14px; }
 label small { font-weight: 400; color: var(--muted); }
-label input, label textarea { margin-top: 7px; font-weight: 400; }
+label input, label textarea, label select { margin-top: 7px; font-weight: 400; }
 /* Checkboxen als Schalter */
 label.check { display: flex; gap: 12px; align-items: center; font-weight: 400; font-size: 15px; min-height: var(--tap); margin-bottom: 6px; cursor: pointer; }
 label.check input { appearance: none; -webkit-appearance: none; flex: none; position: relative; width: 44px; height: 26px; margin: 0; padding: 0;

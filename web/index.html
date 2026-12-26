@@ -132,10 +132,10 @@
             <a id="ttw-shot" class="btn ghost hidden" href="/api/tiktok/web/screenshot" target="_blank" rel="noopener">Letzter Screenshot</a>
           </div>
           <label class="check"><input type="checkbox" id="s-tt-privat"> Als „Nur ich“ posten (privat) – aus = der TikTok-Knopf postet öffentlich</label>
-          <label class="check"><input type="checkbox" id="s-tt-ut"> Untertitel ins Video (Whisper, nur wenn der PC-Helfer läuft)</label>
+          <label class="check"><input type="checkbox" id="s-tt-ut"> Untertitel ins Video (Whisper über NVIDIA oder den PC-Helfer)</label>
           <label class="check"><input type="checkbox" id="s-tt-hook"> Hook-Text am Anfang oben im Video (z. B. „Er hat es nicht kommen sehen“, 4 s)</label>
           <label class="check"><input type="checkbox" id="s-tt-outro"> Outro am Ende („Mehr Clips? Folg halt“, 4 s)</label>
-          <label class="check"><input type="checkbox" id="s-tt-zensur"> Schimpfwörter zensieren (Piep im Ton, „f***“ in den Untertiteln – nur mit PC-Helfer)</label>
+          <label class="check"><input type="checkbox" id="s-tt-zensur"> Schimpfwörter zensieren (Piep im Ton, „f***“ in den Untertiteln – nur mit NVIDIA oder PC-Helfer)</label>
           <label class="check"><input type="checkbox" id="s-tt-auto"> Auto-Modus: neue Treffer automatisch zu TikTok – Opus schaut sich jedes fertige Video an, lässt es bei Bedarf einmal neu rendern und postet nur, wenn es passt (öffentlich, außer „Nur ich“ ist an; 1–2 Opus-Aufrufe pro Video)</label>
           <details class="howto">
             <summary>Was Opus sich gemerkt hat</summary>
@@ -200,6 +200,34 @@
             </ol>
             <p>Solange das Fenster offen ist, rendert dein PC die Videos und macht die Untertitel. Ist er aus oder klappt etwas nicht,
               macht der Server es wie bisher selbst. Clips laden, Claude und der TikTok-Upload bleiben auf dem Server.</p>
+          </details>
+        </div>
+        <div class="card">
+          <h3 class="sec"><span class="ic">🎙️</span>NVIDIA-Untertitel <small>Whisper large-v3, gehostet</small></h3>
+          <p id="nv-info" class="muted">Lädt …</p>
+          <label>API-Schlüssel (build.nvidia.com)
+            <input id="nv-key" type="password" autocomplete="off" spellcheck="false" placeholder="nvapi-…">
+          </label>
+          <label>Sprache
+            <select id="nv-sprache">
+              <option value="multi">Automatisch</option>
+              <option value="de">Deutsch</option>
+              <option value="en">Englisch</option>
+            </select>
+          </label>
+          <div class="row wrap tt-row">
+            <button id="nv-save">Speichern &amp; testen</button>
+            <button id="nv-remove" class="ghost danger hidden">Entfernen</button>
+          </div>
+          <details class="howto">
+            <summary>So bekommst du den Schlüssel</summary>
+            <ol>
+              <li><b>build.nvidia.com</b> öffnen und mit einem (kostenlosen) NVIDIA-Konto anmelden.</li>
+              <li>Das Modell <b>whisper-large-v3</b> öffnen → <b>Get API Key</b> → Schlüssel (<code>nvapi-…</code>) kopieren und hier einfügen.</li>
+            </ol>
+            <p>Dann macht NVIDIA die Untertitel und die Zensur – ohne PC und ohne Last auf dem Server. Der Ton der Clips geht dafür an NVIDIA.
+              Klappt es nicht (Limit, Fehler), springt der PC-Helfer ein, sonst gibt es keine Untertitel.
+              Der Schlüssel bleibt nur auf dem Server und wird hier nie wieder angezeigt.</p>
           </details>
         </div>
         <div class="card">

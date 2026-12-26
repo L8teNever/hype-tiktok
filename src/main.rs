@@ -10,6 +10,7 @@ mod bild;
 mod moment;
 mod claude;
 mod helfer;
+mod nvidia;
 mod config;
 mod login;
 mod pipeline;
@@ -112,6 +113,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/tiktok/web/screenshot", get(tiktok_web::screenshot))
         .route("/vpn", get(vpn::status).put(vpn::put).delete(vpn::remove))
         .route("/vpn/check", post(vpn::check))
+        .route("/nvidia", get(nvidia::status).post(nvidia::setzen).delete(nvidia::entfernen))
         .route("/helfer", get(helfer::status))
         .route("/helfer/token", post(helfer::token_neu))
         .route("/helfer/auftrag", get(helfer::abholen))

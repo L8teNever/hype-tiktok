@@ -27,6 +27,10 @@ pub struct Wort {
     pub text: String,
 }
 
+/// „Satz“-Grenze für `ohne_erfundenes`, auch ohne Satzzeichen: Pause (s) bzw. Wortzahl
+const SATZ_PAUSE: f64 = 0.8;
+const SATZ_MAX: usize = 15;
+
 /// Typische Whisper-Erfindungen bei Stille/Musik – ganze Sätze damit fliegen raus
 const ERFUNDEN: &[&str] = &[
     "untertitel",
@@ -94,6 +98,11 @@ fn ohne_erfundenes(alle: Vec<Wort>) -> Vec<Wort> {
         satz.clear();
     };
     for w in alle {
+        // ohne Satzzeichen (z. B. andere Spracherkennung) auch an Pausen und nach vielen Wörtern trennen,
+        // sonst risse eine einzige Floskel den ganzen Clip mit
+        if satz.last().is_some_and(|l| w.von - l.bis > SATZ_PAUSE) || satz.len() >= SATZ_MAX {
+            fertig(&mut satz, &mut out);
+        }
         let ende = w.text.ends_with(['.', '!', '?']);
         satz.push(w);
         if ende {
@@ -263,9 +272,11 @@ pub async fn erstellen(app: &App, src: &Path, out: &Path, mit_ut: bool, zensiere
 }
 
 async fn versuch(app: &App, src: &Path, out: &Path, mit_ut: bool, zensieren: bool) -> anyhow::Result<Ton> {
-    // Untertitel/Zensur nur über den PC-Helfer – der Server ist mit den Prüfungen schon voll (Wunsch des Nutzers)
-    if !crate::helfer::online(app) {
-        anyhow::bail!("PC-Helfer nicht da – Untertitel/Zensur nur über ihn");
+    // Reihenfolge: NVIDIA (gehostet, keine Serverlast) → PC-Helfer → keine Untertitel.
+    // Whisper auf dem Server selbst nie – der ist mit den Prüfungen schon voll (Wunsch des Nutzers).
+    let nvidia = crate::nvidia::bereit(app);
+    if !nvidia && !crate::helfer::online(app) {
+        anyhow::bail!("weder NVIDIA noch PC-Helfer da – Untertitel/Zensur nur über sie");
     }
     let wav = out.with_extension("ut.wav");
     let base = out.with_extension("ut");
@@ -276,13 +287,13 @@ async fn versuch(app: &App, src: &Path, out: &Path, mit_ut: bool, zensieren: boo
         .arg(&wav);
     crate::tiktok::run_cmd(cmd, "ffmpeg (Ton)", 120).await?;
     let srt_pfad = base.with_extension("ut.srt");
-    let res = if crate::helfer::whisper(app, &wav, &["-ml", "1", "-sow", "-osrt"], &srt_pfad, true).await {
-        Ok(())
-    } else {
-        Err(anyhow::anyhow!("PC-Helfer hat keine Untertitel geliefert"))
-    };
+    let ok = (nvidia && crate::nvidia::transkribieren(app, &wav, &srt_pfad).await)
+        || (crate::helfer::online(app) && crate::helfer::whisper(app, &wav, &["-ml", "1", "-sow", "-osrt"], &srt_pfad, true).await);
     let _ = tokio::fs::remove_file(&wav).await;
-    res?;
+    if !ok {
+        let _ = tokio::fs::remove_file(&srt_pfad).await;
+        anyhow::bail!("weder NVIDIA noch PC-Helfer haben Untertitel geliefert");
+    }
     let srt = tokio::fs::read_to_string(&srt_pfad).await;
     let _ = tokio::fs::remove_file(&srt_pfad).await;
     let alle = alle_woerter(&srt?);
@@ -379,6 +390,15 @@ mod tests {
         let f = ton_filter(&p).unwrap();
         assert!(f.contains("between(t,1.52,2.48)") && f.ends_with("[a]"), "{f}");
         assert!(ton_filter(&[]).is_none());
+    }
+
+    #[test]
+    fn erfundenes_ohne_satzzeichen() {
+        // 20 Wörter ohne Punkt, mittendrin nach einer Pause „thank you for watching“ → nur das fliegt raus
+        let mut ws: Vec<(f64, f64, &str)> = (0..20).map(|i| (i as f64 * 0.3, i as f64 * 0.3 + 0.25, "hallo")).collect();
+        ws.extend([(8.0, 8.2, "thank"), (8.2, 8.4, "you"), (8.4, 8.6, "for"), (8.6, 8.8, "watching")]);
+        let w = woerter(&srt(&ws));
+        assert_eq!(w.len(), 20);
     }
 
     #[test]

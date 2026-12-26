@@ -9,7 +9,7 @@
   `parallel` (1–20, Standard 10). Clip mit gleicher Szene wie ein `unterwegs`-Clip → zurückstellen (nächster Poll, dann
   `als_doppelt`). Schlange max. `MAX_SCHLANGE`; Fehler → Pause (`VERSUCH_PAUSE_S`×n), nach `MAX_VERSUCHE` gilt er als gesehen.
   `Platz` (Drop) gibt den Platz immer frei. Oberfläche: `pruefung{aktiv,wartend}` in `/api/state`. Whisper (Prüfung und Untertitel)
-  zusätzlich über `App.rechnen` (2 gleichzeitig, CPU); Untertitel/Zensur beim Posten NUR über den PC-Helfer (Server rechnet sie nie selbst; Helfer weg → Video ohne Untertitel und ohne Piep). Stream-Ausschnitt zum Ansehen: Zeitlimit 150 s (`VOD_ANSEHEN_S`).
+  zusätzlich über `App.rechnen` (2 gleichzeitig, CPU); Untertitel/Zensur beim Posten NUR über NVIDIA (gehostet, `nvidia.rs`) oder den PC-Helfer, in dieser Reihenfolge (Server rechnet Whisper nie selbst; beides weg → Video ohne Untertitel und ohne Piep). Stream-Ausschnitt zum Ansehen: Zeitlimit 150 s (`VOD_ANSEHEN_S`).
   `tiktok.rs` (OAuth Login Kit, Token in `/data/tiktok.json`, Worker: yt-dlp → ffmpeg 9:16 → Upload),
   `tiktok_web.rs` (Browser-Modus: ruft `scripts/tiktok-web.mjs` – Node + Playwright unter xvfb – für Login per Cookie
   und Direkt-Post auf; hat Vorrang vor der API, wenn verbunden).
@@ -66,12 +66,18 @@
   gerenderten Quelle (`-l auto -ml 1 -sow -osrt` → ein Wort je SRT-Zeile) → max. 3 Wörter/22 Zeichen je Einblendung → ASS
   (DejaVu Sans, Unterkante per `bild::UT_UNTEN`) → `subtitles=filename=` in `bild::filter` (nur Upload/Video-Vorschau, nicht Standbild).
   Transkript ist fremder Text: gesäubert (nur Buchstaben/Zahlen/Satzzeichen), Whisper-Halluzinationen (`ERFUNDEN`) fliegen raus,
-  in die Filterkette kommt nur der Pfad (`pfad_ok`). Fehler/kein Whisper/kein PC-Helfer → Video ohne Untertitel, nie Abbruch.
+  in die Filterkette kommt nur der Pfad (`pfad_ok`). Fehler/weder NVIDIA noch PC-Helfer → Video ohne Untertitel, nie Abbruch.
   Hat der Stream eigene eingebrannte Untertitel, setzt Sonnet `bild.untertitel_im_bild` (nur echtes true, auch per Opus-Vorschlag)
   → `render` lässt unsere weg (Piepen bleibt). Test: `UT=0|1 scripts/test/e2e-untertitel.sh` (Fake-Whisper mit „fuck“).
   Zensur (Einstellung `zensieren`, Standard an, gleicher Whisper-Lauf → `Ton{ass, piep}`): `schlimm` (Listen `SCHIMPF_TEIL`
   = Teilwort, `SCHIMPF_GANZ` = ganzes Wort) → `piep_zeiten` → `ton_filter` (Ton dort stumm + 1-kHz-Sinus, nur Zahlen, `[a]`),
-  in den Untertiteln „F***“. Ohne Whisper (also ohne PC-Helfer) keine Zensur.
+  in den Untertiteln „F***“. Ohne Whisper (also ohne NVIDIA/PC-Helfer) keine Zensur.
+- NVIDIA-Untertitel (`nvidia.rs`, Einstellungen „NVIDIA-Untertitel“): gehostetes Whisper large-v3 auf build.nvidia.com (Riva gRPC
+  `grpc.nvcf.nvidia.com:443`, `function-id` per `NVIDIA_ASR_FUNCTION`, Standard ungeprüft). `scripts/nvidia-asr.py` (pip `nvidia-riva-client`,
+  Aufruf `NVIDIA_ASR_CMD`) schickt FLAC 16 kHz mono, schreibt SRT ein Wort je Block; Exit 2 = Limit → `PAUSE_S` (600 s) nur Helfer,
+  3 = keine Wortzeiten → Helfer. Schlüssel in `/data/nvidia.json` (0600), nur per Env an das Skript, nie loggen/zurückgeben;
+  `POST /api/nvidia` speichert erst nach Probe (1 s Stille). Ton geht dabei an NVIDIA. Test: `NVIDIA=gut|ohne_zeiten|limit
+  HELFER=0|1 scripts/test/e2e-untertitel.sh` (Stub `scripts/test/stub-riva.py`, braucht pip `nvidia-riva-client`).
 - Gleiche Szene, mehrere Clips (`moment.rs`): gleicher Kanal + Zeitspannen überdecken sich ≥ 50 % der kürzeren (VOD-Sekunden
   bei gleicher Aufzeichnung, sonst Erstellzeit ≈ Clip-Ende; andere Aufzeichnung = nie gleich). `beste_zuerst` ordnet je Szene
   nach Views/Länge; jeder Treffer kommt in `momente` (2 Tage, mit Sonnets Schnitt als Spanne, alte Zustände per
