@@ -107,7 +107,7 @@ if [ "$NVIDIA" != 0 ]; then
   [ "$(stat -c %a "$T/data/nvidia.json")" = 600 ] || { echo "nvidia.json nicht 0600"; fail=1; }
 fi
 curl -s -XPOST $A/tiktok/web/login -H 'content-type: application/json' -d '{"cookie":"sessionid=gut"}' >/dev/null
-curl -s -XPUT $A/settings -H 'content-type: application/json' -d '{"tiktok_privat":true,"thumbnail":true}' >/dev/null
+curl -s -XPUT $A/settings -H 'content-type: application/json' -d '{"tiktok_privat":true,"thumbnail":true,"helfer_whisper":true}' >/dev/null
 # erster Poll legt „ab jetzt“ fest, der zweite findet den (5 s in der Zukunft datierten) Clip
 curl -s -XPOST $A/poll >/dev/null; sleep 3; curl -s -XPOST $A/poll >/dev/null
 for i in $(seq 1 30); do

@@ -462,6 +462,7 @@ function renderTikTok() {
   $("s-tt-hook").checked = s.hook !== false;
   $("s-tt-outro").checked = s.outro !== false;
   $("s-tt-zensur").checked = s.zensieren !== false;
+  $("s-tt-hw").checked = s.helfer_whisper === true;
   renderLehren();
 }
 
@@ -686,7 +687,7 @@ function fillSettings() {
 }
 $("settings").oninput = () => { state.settingsDirty = true; };
 // TikTok-Einstellungen speichern sofort
-["s-tt-auto", "s-tt-max", "s-tt-privat", "s-tt-ut", "s-tt-hook", "s-tt-outro", "s-tt-zensur"].forEach((id) => {
+["s-tt-auto", "s-tt-max", "s-tt-privat", "s-tt-ut", "s-tt-hook", "s-tt-outro", "s-tt-zensur", "s-tt-hw"].forEach((id) => {
   $(id).onchange = async () => {
     try {
       state.data = await api("/settings", { method: "PUT", body: {
@@ -697,6 +698,7 @@ $("settings").oninput = () => { state.settingsDirty = true; };
         outro: $("s-tt-outro").checked,
         hook: $("s-tt-hook").checked,
         zensieren: $("s-tt-zensur").checked,
+        helfer_whisper: $("s-tt-hw").checked,
       } });
       $("tt-msg").textContent = "Gespeichert ✓";
       setTimeout(() => ($("tt-msg").textContent = ""), 2500);

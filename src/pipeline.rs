@@ -58,6 +58,9 @@ pub struct Settings {
     /// Schimpfwörter im Ton überpiepen und in den Untertiteln ausixen
     #[serde(default = "default_true")]
     pub zensieren: bool,
+    /// Whisper für Untertitel/Zensur auch am PC-Helfer rechnen (aus = PC rendert nur, Untertitel nur über NVIDIA)
+    #[serde(default)]
+    pub helfer_whisper: bool,
     /// eigenes Outro („Mehr Clips? Folg halt“) hinten an jedes Video
     #[serde(default = "default_true")]
     pub outro: bool,
@@ -367,6 +370,7 @@ impl PipelineState {
                 tiktok_privat: false,
                 untertitel: true,
                 zensieren: true,
+                helfer_whisper: false,
                 outro: true,
                 hook: true,
                 parallel: default_parallel(),
@@ -1159,6 +1163,7 @@ pub struct SettingsBody {
     outro: Option<bool>,
     hook: Option<bool>,
     zensieren: Option<bool>,
+    helfer_whisper: Option<bool>,
     parallel: Option<u32>,
 }
 
@@ -1213,6 +1218,9 @@ pub async fn put_settings(State(app): State<App>, Json(body): Json<SettingsBody>
         }
         if let Some(z) = body.zensieren {
             s.zensieren = z;
+        }
+        if let Some(w) = body.helfer_whisper {
+            s.helfer_whisper = w;
         }
         if let Some(n) = body.parallel {
             s.parallel = n.clamp(1, PARALLEL_MAX);

@@ -275,7 +275,9 @@ async fn versuch(app: &App, src: &Path, out: &Path, mit_ut: bool, zensieren: boo
     // Reihenfolge: NVIDIA (gehostet, keine Serverlast) → PC-Helfer → keine Untertitel.
     // Whisper auf dem Server selbst nie – der ist mit den Prüfungen schon voll (Wunsch des Nutzers).
     let nvidia = crate::nvidia::bereit(app);
-    if !nvidia && !crate::helfer::online(app) {
+    // Einstellung `helfer_whisper` aus → der PC rendert nur, Whisper dort bleibt weg.
+    let pc = app.state.lock().unwrap().settings.helfer_whisper;
+    if !nvidia && !(pc && crate::helfer::online(app)) {
         anyhow::bail!("weder NVIDIA noch PC-Helfer da – Untertitel/Zensur nur über sie");
     }
     let wav = out.with_extension("ut.wav");
@@ -288,7 +290,7 @@ async fn versuch(app: &App, src: &Path, out: &Path, mit_ut: bool, zensieren: boo
     crate::tiktok::run_cmd(cmd, "ffmpeg (Ton)", 120).await?;
     let srt_pfad = base.with_extension("ut.srt");
     let ok = (nvidia && crate::nvidia::transkribieren(app, &wav, &srt_pfad).await)
-        || (crate::helfer::online(app) && crate::helfer::whisper(app, &wav, &["-ml", "1", "-sow", "-osrt"], &srt_pfad, true).await);
+        || (pc && crate::helfer::online(app) && crate::helfer::whisper(app, &wav, &["-ml", "1", "-sow", "-osrt"], &srt_pfad, true).await);
     let _ = tokio::fs::remove_file(&wav).await;
     if !ok {
         let _ = tokio::fs::remove_file(&srt_pfad).await;
