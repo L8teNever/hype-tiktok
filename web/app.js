@@ -151,6 +151,7 @@ async function refresh() {
   refreshVpn();
   refreshHelfer();
   refreshNvidia();
+  refreshStreamer();
   refreshGroq();
   refreshYoutube();
   if (!state.settingsDirty) fillSettings();
@@ -705,6 +706,66 @@ function renderGroq(n) {
   $("gq-key").placeholder = n.gesetzt ? "gespeichert – nur zum Ändern neu eingeben" : "gsk_…";
   if (document.activeElement !== $("gq-sprache")) $("gq-sprache").value = n.sprache || "multi";
 }
+
+// Streamer-Wissen: Steckbriefe je Kanal (Websuche + aus Clips gelernt)
+function renderStreamer(d) {
+  state.streamer = d;
+  $("sw-an").checked = d.an !== false;
+  const namen = Object.keys(d.streamer || {});
+  $("sw-info").classList.remove("bad");
+  $("sw-info").textContent = namen.length
+    ? `${namen.length} Kanäle · Websuche je Kanal alle ${d.alle_tage} Tage, immer nur einer nach dem anderen`
+    : "Noch nichts gesammelt – die erste Websuche startet kurz nach dem Einschalten.";
+  // offene Steckbriefe beim Neuzeichnen offen lassen
+  const offen = new Set([...document.querySelectorAll("#sw-liste details[open]")].map((x) => x.dataset.kanal));
+  $("sw-liste").innerHTML = namen.map((k) => {
+    const p = d.streamer[k];
+    const f = p.fakten || [];
+    const wann = p.geprueft ? "Websuche " + new Date(p.geprueft * 1000).toLocaleDateString("de-DE") : "Websuche steht an";
+    return `<details class="howto" data-kanal="${esc(k)}"${offen.has(k) ? " open" : ""}>
+      <summary>${esc(p.name || k)} <small>${f.length} Fakten · ${wann}</small></summary>
+      ${p.bio ? `<p class="muted">Twitch-Profil: ${esc(p.bio)}</p>` : ""}
+      ${p.fehler ? `<p class="muted bad">Letzte Websuche: ${esc(p.fehler)}</p>` : ""}
+      <ul class="lehren">${f.length
+        ? f.map((x, i) => `<li><span>${x.quelle === "web" ? "🌐" : "🎬"} ${esc(x.text)}</span><button class="btn ghost" data-sw-fakt="${i}" title="Vergessen">✕</button></li>`).join("")
+        : `<li class="muted">Noch keine Fakten.</li>`}</ul>
+      <div class="row wrap tt-row"><button class="ghost" data-sw-neu="1">🔎 Jetzt neu suchen</button></div>
+    </details>`;
+  }).join("");
+}
+
+async function refreshStreamer() {
+  try { renderStreamer(await api("/streamer")); } catch { /* nächster Durchlauf */ }
+}
+
+$("sw-an").onchange = async () => {
+  try {
+    state.data = await api("/settings", { method: "PUT", body: { streamer_wissen: $("sw-an").checked } });
+    await refreshStreamer();
+  } catch (err) {
+    $("sw-info").textContent = err.message;
+    $("sw-info").classList.add("bad");
+  }
+};
+
+$("sw-liste").onclick = async (e) => {
+  const karte = e.target.closest("[data-kanal]");
+  if (!karte) return;
+  const k = encodeURIComponent(karte.dataset.kanal);
+  const fakt = e.target.closest("[data-sw-fakt]");
+  const neu = e.target.closest("[data-sw-neu]");
+  try {
+    if (fakt) {
+      if (!confirm("Diesen Fakt vergessen?")) return;
+      fakt.disabled = true;
+      renderStreamer(await api(`/streamer/${k}/${fakt.dataset.swFakt}`, { method: "DELETE" }));
+    } else if (neu) {
+      neu.disabled = true;
+      renderStreamer(await api(`/streamer/${k}`, { method: "POST" }));
+      $("sw-info").textContent = "Websuche läuft im Hintergrund – das dauert ein, zwei Minuten.";
+    }
+  } catch (err) { alert(err.message); }
+};
 
 async function refreshGroq() {
   try { renderGroq(await api("/groq")); } catch { /* nächster Durchlauf */ }

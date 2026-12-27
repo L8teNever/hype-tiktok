@@ -40,14 +40,31 @@ fn pasted_token(cfg: &Config) -> Option<String> {
 /// darin erlaubt, alles andere (auch Symlinks nach draußen) wird im -p-Modus verweigert – sonst könnte ein präparierter
 /// Titel z. B. Tokens auslesen lassen. Nie `--allowedTools Read` pauschal setzen (gibt das ganze Dateisystem frei).
 pub async fn ask(cfg: &Config, model: &str, system: &str, prompt: &str, read_dir: Option<&std::path::Path>) -> anyhow::Result<String> {
-    let mut cmd = command(cfg);
-    cmd.args(["-p", "--model", model, "--output-format", "json", "--no-session-persistence", "--strict-mcp-config"])
-        .args(["--system-prompt", system]);
+    let mut cmd = basis(cfg, model, system);
     if let Some(dir) = read_dir {
         cmd.current_dir(dir).args(["--tools", "Read"]);
     } else {
         cmd.args(["--tools", ""]);
     }
+    lauf(cfg, cmd, prompt).await
+}
+
+/// Wie `ask`, aber nur mit der Websuche (Streamer-Recherche). Läuft in `dir` (frisch und leer) und hat kein Read,
+/// kein WebFetch, keine Shell: Gefundenes kann also höchstens die Antwort verfälschen, nichts auslesen oder ändern.
+pub async fn ask_web(cfg: &Config, model: &str, system: &str, prompt: &str, dir: &std::path::Path) -> anyhow::Result<String> {
+    let mut cmd = basis(cfg, model, system);
+    cmd.current_dir(dir).args(["--tools", "WebSearch", "--allowedTools", "WebSearch"]);
+    lauf(cfg, cmd, prompt).await
+}
+
+fn basis(cfg: &Config, model: &str, system: &str) -> Command {
+    let mut cmd = command(cfg);
+    cmd.args(["-p", "--model", model, "--output-format", "json", "--no-session-persistence", "--strict-mcp-config"])
+        .args(["--system-prompt", system]);
+    cmd
+}
+
+async fn lauf(cfg: &Config, mut cmd: Command, prompt: &str) -> anyhow::Result<String> {
     let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()
         .map_err(|e| anyhow::anyhow!("Claude-CLI nicht startbar ({}): {e}", cfg.claude_bin))?;
     // Prompt über stdin – keine Längengrenze für Argumente

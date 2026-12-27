@@ -195,6 +195,16 @@ impl Twitch {
         Ok(())
     }
     /// eine Aufzeichnung (für Startzeit und Stream-Titel)
+    /// Anzeigename und Beschreibung eines Kanals (fremder Text)
+    pub async fn profil(&self, cfg: &Config, login: &str) -> anyhow::Result<(String, String)> {
+        let v = self.get(cfg, "/users", &[("login", login.to_string())]).await?;
+        let u = &v["data"][0];
+        if u["id"].as_str().is_none() {
+            anyhow::bail!("Twitch-Kanal „{login}“ nicht gefunden");
+        }
+        Ok((u["display_name"].as_str().unwrap_or_default().to_string(), u["description"].as_str().unwrap_or_default().to_string()))
+    }
+
     pub async fn video(&self, cfg: &Config, id: &str) -> anyhow::Result<Vod> {
         let v = self.get(cfg, "/videos", &[("id", id.to_string())]).await?;
         vod(&v["data"][0]).ok_or_else(|| anyhow::anyhow!("Aufzeichnung {id} nicht gefunden"))

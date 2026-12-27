@@ -70,6 +70,9 @@ pub struct Settings {
     /// Hook-Text (von Sonnet) am Anfang oben ins Video
     #[serde(default = "default_true")]
     pub hook: bool,
+    /// Steckbriefe je Streamer sammeln (Websuche + aus Clips) und Sonnet mitgeben
+    #[serde(default = "default_true")]
+    pub streamer_wissen: bool,
     /// so viele Clips prüft Claude gleichzeitig (1–20)
     #[serde(default = "default_parallel")]
     pub parallel: u32,
@@ -385,6 +388,7 @@ impl PipelineState {
                 helfer_whisper: false,
                 outro: true,
                 zweite_sicht: true,
+                streamer_wissen: true,
                 hook: true,
                 parallel: default_parallel(),
             },
@@ -1045,7 +1049,10 @@ ca. {:.0} s vor bis {:.0} s nach dem Clip zu sehen und kannst selbst den Ausschn
     // zweite Sicht: nur mit Aufzeichnung (sonst lässt sich die Stelle beim Mitstreamer nicht finden)
     let duo = vod && settings.zweite_sicht;
     let duo_fmt = if duo { ", \"mitstreamer\": \"kanalname\"|null" } else { "" };
-    let bild = format!("{} (nur wenn interessant){gleich_fmt}{duo_fmt}", crate::bild::FORMAT);
+    // Steckbrief des Streamers (gesammelt, gesäubert) – und Sonnet darf etwas dazulernen
+    let wissen_an = settings.streamer_wissen && crate::streamer::kanal_ok(&clip.broadcaster_name).is_some();
+    let notiz_fmt = if wissen_an { crate::streamer::NOTIZ_FMT } else { "" };
+    let bild = format!("{} (nur wenn interessant){gleich_fmt}{duo_fmt}{notiz_fmt}", crate::bild::FORMAT);
     if duo {
         // Stream-Titel = fremder Text: eine Zeile, gekürzt, nur als Daten
         if let Ok(v) = app.twitch.video(&app.cfg, &clip.video_id).await {
@@ -1056,11 +1063,14 @@ ca. {:.0} s vor bis {:.0} s nach dem Clip zu sehen und kannst selbst den Ausschn
         }
     }
     // Gestaltungshinweise aus der Endkontrolle (gesäubert, siehe abnahme.rs)
+    // einzeln holen: beide nehmen die Zustands-Sperre (zusammen in einem Ausdruck → Deadlock)
+    let lehren = crate::abnahme::lehren_text(&app.state.lock().unwrap().lehren);
+    let wissen = crate::streamer::text(app, &clip.broadcaster_name);
     let bild_prompt = format!(
-        "{}{}{}",
+        "{}{lehren}{}{wissen}{}",
         crate::bild::PROMPT,
-        crate::abnahme::lehren_text(&app.state.lock().unwrap().lehren),
-        if duo { MITSTREAMER } else { "" }
+        if duo { MITSTREAMER } else { "" },
+        if wissen_an { crate::streamer::NOTIZ } else { "" }
     );
     let prompt = format!(
         "Kriterien:\n{}\n\nClip:\n{}{media}\n\n{}\n\nAntwortformat:\n{{\"interessant\": true|false, \"score\": 0-10, \"grund\": \"1–2 Sätze, was im Clip passiert und warum (nicht) gut\", \"tiktok_idee\": \"Hook/Caption, nur wenn interessant\", \"nacktheit\": true|false, {bild}{mehr}",
@@ -1079,6 +1089,9 @@ ca. {:.0} s vor bis {:.0} s nach dem Clip zu sehen und kannst selbst den Ausschn
         b.wechsel.retain(|w| w.ab_s < laenge - 1.0);
     }
     reject_nudity(&mut v);
+    if wissen_an && !v.nacktheit {
+        crate::streamer::notiz_merken(app, &clip.broadcaster_name, &raw);
+    }
     v.gesehen = if settings.thumbnail { seen.label.clone() } else { "nur Titel".into() };
     v.gleiche_szene = parse_gleich(&raw, nachbarn.len());
     v.mitstreamer = if duo && v.interessant { crate::duo::parse_name(&raw, &clip.broadcaster_name) } else { None };
@@ -1132,6 +1145,9 @@ Antwortformat:\n{{\"interessant\": true|false, \"score\": 0-10, \"grund\": \"1�
     if raw2.is_null() || v2.grund.starts_with("Antwort unbrauchbar") {
         v.gesehen += " · 2. Blick unbrauchbar";
         return Ok(v);
+    }
+    if wissen_an && !v2.nacktheit {
+        crate::streamer::notiz_merken(app, &clip.broadcaster_name, &raw2);
     }
     v2.mehr_sehen = false;
     v2.schnitt = if v2.interessant { parse_cut(&raw2, &win) } else { None };
@@ -1208,6 +1224,7 @@ pub struct SettingsBody {
     untertitel: Option<bool>,
     outro: Option<bool>,
     zweite_sicht: Option<bool>,
+    streamer_wissen: Option<bool>,
     hook: Option<bool>,
     zensieren: Option<bool>,
     helfer_whisper: Option<bool>,
@@ -1259,6 +1276,9 @@ pub async fn put_settings(State(app): State<App>, Json(body): Json<SettingsBody>
         }
         if let Some(o) = body.outro {
             s.outro = o;
+        }
+        if let Some(z) = body.streamer_wissen {
+            s.streamer_wissen = z;
         }
         if let Some(z) = body.zweite_sicht {
             s.zweite_sicht = z;

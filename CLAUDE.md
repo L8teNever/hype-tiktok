@@ -107,6 +107,17 @@
   Danach `Quelle.duo`: Layout fest „ganz“ (Sonnets/Opus' Bild gilt dafür nicht, Hook/`untertitel_im_bild` bleiben), kein `content_box`,
   unten `twitch.tv/a + b`. Jeder Fehler (keine Aufzeichnung, Ton passt nicht, Schnitt nicht ladbar) → Video wie ohne. Die Standbild-Vorschau
   zeigt nur die eigene Sicht. An echten Streams ungeprüft. Test: `DUO=gut|fremd|kein_vod scripts/test/e2e-duo.sh`.
+- Streamer-Wissen (`streamer.rs`, Einstellung `streamer_wissen`, Standard an): Steckbrief je Kanal in `/data/streamer.json` (0600, nicht in
+  `state.json`): `name`, `bio` (Twitch-Beschreibung), `fakten[{text, quelle: web|clip, at}]`, `geprueft`. Zwei Quellen: (1) Arbeiter
+  `run_worker` recherchiert nur die Kanäle aus den Einstellungen, einen nach dem anderen (`PAUSE_S` 600 s dazwischen, je Kanal alle `ALT_S`
+  = 14 Tage; „Jetzt neu suchen“ setzt `geprueft` auf 0) über `claude::ask_web` – Stage-2-Modell, NUR `WebSearch` (kein Read/WebFetch),
+  frischer leerer Ordner `work/streamer-<kanal>/`; neue Netz-Fakten (max. `WEB_MAX` 8) ersetzen die alten, Fehler → `fehler` + trotzdem
+  `geprueft` (keine Schleife). Prompt verbietet Privates (bürgerlicher Name, Wohnort, Familie, Gerüchte …). (2) Sonnet darf bei der Prüfung
+  `streamer_notiz` schreiben (max. `CLIP_MAX` 10, nie bei Nacktheit). Alles ist fremder/Modell-Text: jede Zeile durch `clean_lehre`, Kanalname
+  nur über `kanal_ok` (a–z/0–9/_), geht nur als „nur Daten“-Block (`streamer::text`) in Sonnets Prompt (beide Blicke) für Verständnis und
+  Hook/Caption – nie in Filter, Pfade oder Befehle. Achtung: `streamer::text`/`notiz_merken` nehmen die Zustands-Sperre – nie im selben
+  Ausdruck wie ein anderes `app.state.lock()` aufrufen (Deadlock). API `GET /api/streamer`, `POST /api/streamer/{kanal}`,
+  `DELETE /api/streamer/{kanal}/{nr}`. Test: `scripts/test/e2e-streamer.sh`.
 - TikTok-Worker (`tiktok::run_worker`): `VORBEREITER` (3) Schleifen bereiten gleichzeitig vor (`naechster` markiert unter dem Lock als
   `laedt` → `vorbereiten`: laden, kürzen, rendern, Endkontrolle → Status `bereit`), EIN `hochlader` postet nacheinander (nie zwei Uploads
   gleichzeitig). Höchstens `BEREIT_MAX` (2) fertige Videos auf Vorrat; Tageslimit zählt Hochgeladenes + alles in Arbeit; „Jetzt posten“
