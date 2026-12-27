@@ -124,7 +124,10 @@ Prüfe:\n1. Gut genug? Lohnt sich das als TikTok (Moment verständlich, unterhal
 2. Sieht es sauber aus? Nichts Wichtiges abgeschnitten (Köpfe, Gesicht, Spielgeschehen), kein Kanal-Hinweis/Untertitel über \
 eingeblendeter Schrift oder Gesichtern, unten steht absichtlich nur twitch.tv/<Kanal>, kein Clip-Titel (das ist kein Fehler), keine doppelten Untertitel (hat der Streamer eigene im Bild, \
 schlage dasselbe bild mit \"untertitel_im_bild\": true vor), keine großen schwarzen oder leeren Flächen, Facecam bei \"geteilt\" richtig getroffen, \
-Text lesbar und passend.\n\n{neu}{lehren}\n\n\
+Text lesbar und passend.\n\n\
+Ton: Du siehst nur Bilder, das Video hat aber Ton – die Zuschauer hören alles. Lehne NIE ab, nur weil der Clip ohne Ton \
+oder ohne Untertitel nicht verständlich wäre oder weil keine eigenen Untertitel im Bild sind (die fehlen manchmal absichtlich). \
+Lebt der Moment vom Gesagten, verlass dich auf die Einschätzung der Vorprüfung oben (die hat den Ton gehört).\n\n{neu}{lehren}\n\n\
 Antwortformat:\n{{\"posten\": true|false, \"grund\": \"1–2 Sätze, deutsch\", \"bild\": {{…}} (optional, siehe oben), \
 \"lehre\": \"eine allgemeine, kurze Gestaltungsregel für künftige Videos, nur wenn du hier etwas Neues gelernt hast, sonst weglassen\"}}",
         serde_json::to_string_pretty(&info).unwrap_or_default(),
