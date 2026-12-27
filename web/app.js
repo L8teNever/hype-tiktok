@@ -652,7 +652,10 @@ $("yt-connect").onclick = async () => {
 
 $("yt-logout").onclick = async () => {
   if (!confirm("YouTube trennen? Wartende Shorts werden verworfen.")) return;
+  const b = $("yt-logout");
+  b.disabled = true; b.textContent = "Trenne …";
   try { renderYoutube(await api("/youtube/web/logout", { method: "POST" })); } catch (err) { alert(err.message); }
+  finally { b.disabled = false; b.textContent = "Trennen"; }
 };
 
 // ---------- NVIDIA-Untertitel (gehostetes Whisper, Schlüssel bleibt auf dem Server) ----------

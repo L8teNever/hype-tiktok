@@ -35,6 +35,22 @@ static LAUF: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 static DATEI: std::sync::Mutex<()> = std::sync::Mutex::new(());
 static WECKER: tokio::sync::Notify = tokio::sync::Notify::const_new();
 static PAUSE_BIS: AtomicU64 = AtomicU64::new(0);
+/// „Trennen“ bricht einen laufenden Upload ab (sonst hinge der Knopf bis zu 25 Min. an `LAUF`)
+static ABBRUCH: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// Räumt die Prozessgruppe des Skripts ab (xvfb-run → node → Browser), wenn es nicht von selbst zu Ende ging:
+/// `kill_on_drop` träfe nur xvfb-run, der Browser liefe weiter. Die Nummer kommt von uns, nie von außen.
+struct Gruppe(Option<u32>);
+impl Drop for Gruppe {
+    fn drop(&mut self) {
+        if let Some(pid) = self.0 {
+            let _ = std::process::Command::new("sh")
+                .args(["-c", &format!("kill -9 -{pid}")])
+                .stderr(std::process::Stdio::null())
+                .status();
+        }
+    }
+}
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Post {
@@ -139,10 +155,14 @@ async fn run_script(app: &App, args: &[&FsPath], timeout_s: u64) -> anyhow::Resu
     };
     cmd.args(parts).args(args.iter().map(|p| p.as_os_str()));
     cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).kill_on_drop(true);
+    #[cfg(unix)]
+    cmd.process_group(0);
     let child = cmd.spawn().map_err(|e| anyhow::anyhow!("YouTube-Browser nicht startbar: {e}"))?;
+    let mut gruppe = Gruppe(if cfg!(unix) { child.id() } else { None });
     let o = tokio::time::timeout(Duration::from_secs(timeout_s), child.wait_with_output())
         .await
         .map_err(|_| anyhow::anyhow!("YouTube-Browser: Zeitlimit überschritten"))??;
+    gruppe.0 = None;
     let stdout = String::from_utf8_lossy(&o.stdout);
     let last = stdout.lines().rev().find_map(|l| serde_json::from_str::<Value>(l.trim()).ok().filter(|v| v.is_object()));
     match last {
@@ -270,6 +290,11 @@ pub async fn run_worker(app: App) {
                 }
                 Err(e) => {
                     let code = e.downcast_ref::<ScriptError>().map(|s| s.code.clone()).unwrap_or_default();
+                    if code == "getrennt" {
+                        // der Nutzer hat getrennt: kein Fehler, nichts weiter versuchen
+                        tracing::info!("YouTube: Upload von {} abgebrochen (getrennt)", a.id);
+                        break;
+                    }
                     tracing::warn!("YouTube: {} fehlgeschlagen ({code}): {e:#}", a.id);
                     let msg: String = format!("{e:#}").chars().take(300).collect();
                     aendern(&app, |s| {
@@ -304,10 +329,21 @@ pub async fn run_worker(app: App) {
 
 /// Video über den Browser hochladen → Link (kann leer sein)
 async fn upload(app: &App, video: &FsPath, titel: &str, text: &str, privat: bool) -> anyhow::Result<String> {
+    let getrennt = || anyhow::Error::from(ScriptError { code: "getrennt".into(), msg: "YouTube wurde getrennt".into() });
     let _guard = LAUF.lock().await;
+    // inzwischen getrennt (Knopf während des Wartens auf `LAUF`) → gar nicht erst anfangen
+    if !load(app).verbunden {
+        return Err(getrennt());
+    }
     let job = video.with_extension("auftrag");
     std::fs::write(&job, json!({"video": video, "titel": titel, "text": text, "privat": privat}).to_string())?;
-    let res = run_script(app, &[FsPath::new("upload"), &job, &profile_dir(app), &shot_file(app)], 25 * 60).await;
+    let (profil, bild) = (profile_dir(app), shot_file(app));
+    let args = [FsPath::new("upload"), job.as_path(), profil.as_path(), bild.as_path()];
+    let res = tokio::select! {
+        r = run_script(app, &args, 25 * 60) => r,
+        // Skript fällt hier weg → `Gruppe` beendet Browser und Xvfb
+        _ = ABBRUCH.notified() => Err(getrennt()),
+    };
     let _ = std::fs::remove_file(&job);
     let v = res?;
     // nur eine echte YouTube-Adresse übernehmen (wird in der Oberfläche verlinkt)
@@ -376,12 +412,18 @@ pub async fn login(State(app): State<App>, Json(body): Json<LoginBody>) -> Resul
 
 /// POST /api/youtube/web/logout – Sitzung (Browser-Profil) und wartende Videos löschen
 pub async fn logout(State(app): State<App>) -> Json<Value> {
+    // erst trennen und einen laufenden Upload abbrechen, dann auf den Browser warten (sonst hängt der Knopf)
+    let trennen = |app: &App| {
+        aendern(app, |s| {
+            s.verbunden = false;
+            s.user.clear();
+            s.fehler.clear();
+        })
+    };
+    trennen(&app);
+    ABBRUCH.notify_waiters();
     let _guard = LAUF.lock().await;
-    aendern(&app, |s| {
-        s.verbunden = false;
-        s.user.clear();
-        s.fehler.clear();
-    });
+    trennen(&app);
     let _ = tokio::fs::remove_dir_all(profile_dir(&app)).await;
     let _ = tokio::fs::remove_dir_all(queue_dir(&app)).await;
     Json(status_json(&app))
