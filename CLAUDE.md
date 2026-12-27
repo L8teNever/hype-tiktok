@@ -66,7 +66,8 @@
   gerenderte Vorschauen werden beim Start verworfen.
 - Untertitel (`untertitel.rs`, Einstellung `untertitel`, Standard an): Twitch liefert keine, daher whisper.cpp auf der
   gerenderten Quelle (`-l auto -ml 1 -sow -osrt` → ein Wort je SRT-Zeile) → max. 3 Wörter/22 Zeichen je Einblendung → ASS
-  (DejaVu Sans, Unterkante per `bild::UT_UNTEN`) → `subtitles=filename=` in `bild::filter` (nur Upload/Video-Vorschau, nicht Standbild).
+  (DejaVu Sans, Unterkante per `bild::UT_UNTEN`; `Einbl{von, bis, worte}` behält die Wortzeiten: je Wort eine `Dialogue`-Zeile mit
+  demselben Text, das gerade gesprochene Wort gelb per `\\c` (`WORT_FARBE`) – Marken kommen nur aus dem Code) → `subtitles=filename=` in `bild::filter` (nur Upload/Video-Vorschau, nicht Standbild).
   Transkript ist fremder Text: gesäubert (nur Buchstaben/Zahlen/Satzzeichen), Whisper-Halluzinationen (`ERFUNDEN`) fliegen raus,
   in die Filterkette kommt nur der Pfad (`pfad_ok`). Fehler/weder NVIDIA noch PC-Helfer → Video ohne Untertitel, nie Abbruch.
   Hat der Stream eigene eingebrannte Untertitel, setzt Sonnet `bild.untertitel_im_bild` (nur echtes true, auch per Opus-Vorschlag)

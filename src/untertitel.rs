@@ -113,14 +113,31 @@ fn ohne_erfundenes(alle: Vec<Wort>) -> Vec<Wort> {
     out
 }
 
-/// Wörter → Einblendungen (von, bis, Text); jede endet spätestens, wenn die nächste beginnt
-pub fn einblendungen(woerter: &[Wort]) -> Vec<(f64, f64, String)> {
-    let mut out: Vec<(f64, f64, String)> = Vec::new();
+/// Eine Einblendung: bis zu drei Wörter, die zusammen stehen; `worte` = jedes Wort mit seinem Beginn
+/// (für die Hervorhebung des gerade gesprochenen Worts)
+#[derive(Debug, Clone, PartialEq)]
+pub struct Einbl {
+    pub von: f64,
+    pub bis: f64,
+    pub worte: Vec<(f64, String)>,
+}
+
+#[cfg(test)]
+impl Einbl {
+    pub fn text(&self) -> String {
+        self.worte.iter().map(|(_, w)| w.as_str()).collect::<Vec<_>>().join(" ")
+    }
+}
+
+/// Wörter → Einblendungen; jede endet spätestens, wenn die nächste beginnt
+pub fn einblendungen(woerter: &[Wort]) -> Vec<Einbl> {
+    let mut out: Vec<Einbl> = Vec::new();
     let mut akt: Vec<&Wort> = Vec::new();
-    let flush = |akt: &mut Vec<&Wort>, out: &mut Vec<(f64, f64, String)>| {
+    let flush = |akt: &mut Vec<&Wort>, out: &mut Vec<Einbl>| {
         if let (Some(a), Some(b)) = (akt.first(), akt.last()) {
-            let text = akt.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ");
-            out.push((a.von, b.bis + NACHLAUF, text));
+            // ein „Wort“ kann aus mehreren bestehen (Whisper-Block): fürs Hervorheben zählt der Block als eins
+            let worte = akt.iter().map(|w| (w.von, w.text.clone())).collect();
+            out.push(Einbl { von: a.von, bis: b.bis + NACHLAUF, worte });
         }
         akt.clear();
     };
@@ -137,12 +154,12 @@ pub fn einblendungen(woerter: &[Wort]) -> Vec<(f64, f64, String)> {
     flush(&mut akt, &mut out);
     // Überlappungen kappen
     for i in 1..out.len() {
-        let next = out[i].0;
-        if out[i - 1].1 > next {
-            out[i - 1].1 = next;
+        let next = out[i].von;
+        if out[i - 1].bis > next {
+            out[i - 1].bis = next;
         }
     }
-    out.retain(|(v, b, _)| b - v >= 0.05);
+    out.retain(|e| e.bis - e.von >= 0.05);
     out.truncate(EINBLENDUNGEN_MAX);
     out
 }
@@ -155,9 +172,13 @@ fn ass_zeit(t: f64) -> String {
 /// so lange steht der Hook oben im Video (Sekunden ab Start)
 pub const HOOK_S: f64 = 4.0;
 
-/// ASS-Datei (1080×1920): Untertitel fett, weiß mit schwarzem Rand, mittig über dem Titelblock; Hook (schon per
+/// Farbe des gerade gesprochenen Worts (ASS: BGR) – Gelb wie bei TikTok-Untertiteln
+const WORT_FARBE: &str = "&H00F6FF&";
+
+/// ASS-Datei (1080×1920): Untertitel fett, weiß mit schwarzem Rand, mittig über dem Titelblock; das gerade gesprochene
+/// Wort ist gelb (je Wort eine Zeile mit denselben Wörtern, nur die Farbe wandert – der Text springt dabei nicht). Hook (schon per
 /// `bild::hook_saeubern` gesäubert) schwarz auf weißem Kasten wie bei TikTok – Lage per `\pos` (`force_style` ändert nur MarginV)
-pub fn ass(einbl: &[(f64, f64, String)], hook: &str, geteilt: bool) -> String {
+pub fn ass(einbl: &[Einbl], hook: &str, geteilt: bool) -> String {
     let mut s = format!(
         "[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\nWrapStyle: 0\nScaledBorderAndShadow: yes\n\n\
 [V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
@@ -166,9 +187,22 @@ Style: H,DejaVu Sans,66,&H00000000,&H00000000,&H00FFFFFF,&H00FFFFFF,-1,0,0,0,100
 [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
         1920 - UNTERKANTE
     );
-    for (v, b, t) in einbl {
-        // Text ist schon gesäubert (keine { } \ und keine Zeilenumbrüche)
-        s.push_str(&format!("Dialogue: 0,{},{},U,,0,0,0,,{}\n", ass_zeit(*v), ass_zeit(*b), t));
+    for e in einbl {
+        // Text ist schon gesäubert (keine { } \ und keine Zeilenumbrüche); die Farb-Marken kommen nur von hier
+        for i in 0..e.worte.len() {
+            let von = if i == 0 { e.von } else { e.worte[i].0.clamp(e.von, e.bis) };
+            let bis = e.worte.get(i + 1).map(|w| w.0.clamp(e.von, e.bis)).unwrap_or(e.bis);
+            if bis - von < 0.01 {
+                continue;
+            }
+            let text: Vec<String> = e
+                .worte
+                .iter()
+                .enumerate()
+                .map(|(j, (_, w))| if j == i { format!("{{\\c{WORT_FARBE}}}{w}{{\\c&HFFFFFF&}}") } else { w.clone() })
+                .collect();
+            s.push_str(&format!("Dialogue: 0,{},{},U,,0,0,0,,{}\n", ass_zeit(von), ass_zeit(bis), text.join(" ")));
+        }
     }
     if !hook.is_empty() {
         // geteilt: auf der Naht zwischen Cam (oben 720 px) und Spiel, sonst oben – ca. 1 cm unter TikToks Leiste (Wunsch des Nutzers)
@@ -188,7 +222,7 @@ pub fn pfad_ok(p: &Path) -> bool {
 #[derive(Debug, Default)]
 pub struct Ton {
     /// Untertitel-Einblendungen (leer = keine; die ASS-Datei schreibt erst `tiktok::render`, zusammen mit dem Hook)
-    pub einbl: Vec<(f64, f64, String)>,
+    pub einbl: Vec<Einbl>,
     /// Zeitspannen (Sekunden in der Quelle), die überpiept werden
     pub piep: Vec<(f64, f64)>,
 }
@@ -362,20 +396,24 @@ mod tests {
         // Füller raus, ASS-Steuerzeichen raus, erfundener Satz raus
         assert_eq!(texte, ["Wir", "sind", "19.000", "Zuschauer,", "das", "ist", "pos1,1krass!"]);
         let e = einblendungen(&w);
-        let t: Vec<&str> = e.iter().map(|x| x.2.as_str()).collect();
+        let t: Vec<String> = e.iter().map(|x| x.text()).collect();
         // max 3 Wörter, Komma beendet, Pause > 0,6 s trennt
         assert_eq!(t, ["Wir sind 19.000", "Zuschauer,", "das ist", "pos1,1krass!"]);
         // keine Überlappung, Nachlauf nur bis zur nächsten
         for p in e.windows(2) {
-            assert!(p[0].1 <= p[1].0 + 1e-9);
+            assert!(p[0].bis <= p[1].von + 1e-9);
         }
-        assert!((e[3].1 - 4.9).abs() < 1e-9);
+        assert!((e[3].bis - 4.9).abs() < 1e-9);
         let a = ass(&e, "", false);
         assert!(!a.contains(",H,,"));
         let h = ass(&e, "Wie {bekommt} man so Angst?", true);
         assert!(h.contains("Dialogue: 1,0:00:00.00,0:00:04.00,H,,0,0,0,,{\\an5\\pos(540,720)}Wie bekommt man so Angst?\n"));
-        assert!(a.contains("Dialogue: 0,0:00:00.00,0:00:01.20,U,,0,0,0,,Wir sind 19.000\n"));
-        assert!(!a.contains('{'));
+        // je Wort eine Zeile, lückenlos, nur das gesprochene Wort gelb
+        assert!(a.contains("Dialogue: 0,0:00:00.00,0:00:00.40,U,,0,0,0,,{\\c&H00F6FF&}Wir{\\c&HFFFFFF&} sind 19.000\n"), "{a}");
+        assert!(a.contains("Dialogue: 0,0:00:00.40,0:00:00.80,U,,0,0,0,,Wir {\\c&H00F6FF&}sind{\\c&HFFFFFF&} 19.000\n"));
+        assert!(a.contains("Dialogue: 0,0:00:00.80,0:00:01.20,U,,0,0,0,,Wir sind {\\c&H00F6FF&}19.000{\\c&HFFFFFF&}\n"));
+        assert!(a.contains(",,{\\c&H00F6FF&}pos1,1krass!{\\c&HFFFFFF&}\n") && !a.contains("\\pos(1"));
+        assert_eq!(a.matches("Dialogue").count(), 7);
     }
 
     #[test]

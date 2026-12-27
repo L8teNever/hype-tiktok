@@ -810,7 +810,7 @@ async fn render(
     q: &Quelle,
 ) -> anyhow::Result<()> {
     // eigene Untertitel im Stream → unsere weglassen (Piepen bleibt); Hook oben am Anfang, wenn eingeschaltet
-    let einbl: &[(f64, f64, String)] = if bild.untertitel_im_bild { &[] } else { &q.ton.einbl };
+    let einbl: &[crate::untertitel::Einbl] = if bild.untertitel_im_bild { &[] } else { &q.ton.einbl };
     let hook = if app.state.lock().unwrap().settings.hook { bild.hook.as_str() } else { "" };
     let ass_pfad = out.with_extension("ass");
     let ass = if (einbl.is_empty() && hook.is_empty()) || !crate::untertitel::pfad_ok(&ass_pfad) {
