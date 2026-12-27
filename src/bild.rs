@@ -156,6 +156,9 @@ sonst \"ganz\". Koordinaten in Prozent des Bildes (0 = links/oben, 100 = rechts/
 (dann ist nur ein senkrechter Streifen von ca. 1/3 der Breite zu sehen), max 3.5; \
 \"geteilt\" = Facecam oben (cam = Rechteck der Facecam in Prozent: x, y = linke obere Ecke, b = Breite, h = Höhe), darunter \
 das Spiel als bildfüllender Streifen um x (wähle x so, dass das Wichtige im Spiel drin ist, meist 50). \
+Optional bei geteilt: \"zoom\" > 1 (mit x/y = Mitte des Ausschnitts) zoomt unten zusätzlich heran – nimm das, wenn das Wichtige unten \
+nur einen Teil des Bildes füllt, z. B. ein gezeigtes TikTok/Hochkant-Video, ein Handy, ein Chat-Fenster oder ein kleines Spielfenster \
+(1.5 = leicht näher, 2.5 = ein Hochkant-Video in der Bildmitte füllt den unteren Teil); ohne zoom bleibt die volle Bildhöhe. \
 Nimm es, wenn es eine klar erkennbare, feste Facecam gibt, die auf allen Bildern an derselben Stelle ist; das cam-Rechteck \
 eng um die Facecam (ohne Overlay-Rahmen, Chat oder Spielbild daneben). Nicht bei Vollbild-Kamera (Just Chatting) oder wenn \
 die Facecam nur zeitweise da ist. \
@@ -173,7 +176,7 @@ im Zweifel lieber etwas früher wechseln (zu spät verpasst die Szene). Oben im 
 \"plan\" = 1 Satz, was man sieht und warum so.";
 
 pub const FORMAT: &str = "\"bild\": {\"layout\": \"ganz\"|\"zoom\"|\"geteilt\"|\"cam\", \"x\": 0-100, \"y\": 0-100, \"zoom\": 1-3.5, \
-\"cam\": {\"x\": 0-100, \"y\": 0-100, \"b\": 0-100, \"h\": 0-100} (bei geteilt/cam), \"wechsel\": [{\"ab_s\": Zahl, \"layout\": …, \"x\": …, \"zoom\": …}], \"untertitel_im_bild\": true|false, \"hook\": \"…\", \"plan\": \"…\"}";
+\"cam\": {\"x\": 0-100, \"y\": 0-100, \"b\": 0-100, \"h\": 0-100} (bei geteilt/cam), \"wechsel\": [{\"ab_s\": Zahl, \"layout\": …, \"x\": …, \"y\": …, \"zoom\": …}], \"untertitel_im_bild\": true|false, \"hook\": \"…\", \"plan\": \"…\"}";
 
 fn num(v: &Value) -> Option<f64> {
     v.as_f64().filter(|n| n.is_finite())
@@ -235,12 +238,13 @@ fn layout_lesen(b: &Value, hat_cam: bool) -> Option<(Layout, f64, f64, f64)> {
     if layout == Layout::Zoom && zoom < 1.05 {
         layout = Layout::Ganz;
     }
-    if layout != Layout::Zoom {
+    // geteilt darf unten zusätzlich heranzoomen (z. B. ein gezeigtes Hochkant-Video); kaum Zoom = keiner
+    if !matches!(layout, Layout::Zoom | Layout::Geteilt) || zoom < 1.05 {
         zoom = 1.0;
     }
-    // x zählt nur bei zoom/geteilt, y nur bei zoom – Rest neutral (sonst gelten gleiche Layouts als verschieden)
+    // x zählt nur bei zoom/geteilt, y nur bei zoom und geteilt mit Zoom – Rest neutral (sonst gelten gleiche Layouts als verschieden)
     let x = if matches!(layout, Layout::Zoom | Layout::Geteilt) { x } else { 0.5 };
-    let y = if layout == Layout::Zoom { y } else { 0.5 };
+    let y = if layout == Layout::Zoom || (layout == Layout::Geteilt && zoom > 1.0) { y } else { 0.5 };
     Some((layout, x, y, zoom))
 }
 
@@ -280,7 +284,14 @@ fn f(n: f64) -> String {
 /// `ausschnitt` (nur vom Code gesetzt, siehe `content_box`): Bild ist (zeitweise) bis auf ein Rechteck schwarz → dort nur
 /// dieses Rechteck groß zeigen. Sonnets Zoom/Facecam-Werte gelten dann nicht (beziehen sich aufs volle Bild).
 pub fn filter(bild: &Bild, ausschnitt: Option<&Ausschnitt>, untertitel: Option<&FsPath>, channel: &str, font: Option<&str>) -> String {
-    let name: String = channel.chars().filter(|c| c.is_alphanumeric() || *c == '_').take(40).collect();
+    // „a+b“ = zwei Kanäle (zweite Sicht); jeder Name nur aus Buchstaben/Ziffern/_
+    let name = channel
+        .split('+')
+        .map(|n| n.chars().filter(|c| c.is_alphanumeric() || *c == '_').take(40).collect::<String>())
+        .filter(|n| !n.is_empty())
+        .take(2)
+        .collect::<Vec<_>>()
+        .join(" + ");
     let rows = i64::from(font.is_some() && !name.is_empty());
     // Oberkante des Kanal-Hinweises (immer auf TEXT_Y); darüber endet das Bild
     let text_oben = if rows > 0 { TEXT_Y - (rows - 1) * TEXT_STEP } else { TEXT_Y + TEXT_STEP };
@@ -362,10 +373,12 @@ fn layout_filter(bild: &Bild, bild_unten: i64, p: &str) -> String {
             let c = bild.cam.unwrap_or(Rect { x: 0.0, y: 0.0, w: 0.3, h: 0.3 });
             let (cw, ch) = (c.w.clamp(0.05, 1.0), c.h.clamp(0.05, 1.0));
             let (cx, cy) = (c.x.clamp(0.0, 1.0 - cw), c.y.clamp(0.0, 1.0 - ch));
-            let x = f(bild.x.clamp(0.0, 1.0));
+            let (x, y) = (f(bild.x.clamp(0.0, 1.0)), f(bild.y.clamp(0.0, 1.0)));
+            // Zoom 1 = volle Bildhöhe (y dann ohne Wirkung), mehr = kleinerer Ausschnitt im selben Seitenverhältnis um x/y
+            let z = f(bild.zoom.clamp(1.0, ZOOM_MAX));
             format!(
                 "[0:v]crop=w='iw*{}':h='ih*{}':x='iw*{}':y='ih*{}',scale=1080:{CAM_H}:force_original_aspect_ratio=increase,crop=1080:{CAM_H},setsar=1[cam{p}];\
-[0:v]crop=w='min(iw,ih*1080/{GAME_H})':h='min(ih,iw*{GAME_H}/1080)':x='clip({x}*iw-ow/2,0,iw-ow)':y='(ih-oh)/2',scale=1080:{GAME_H},setsar=1[game{p}];\
+[0:v]crop=w='min(iw,ih*1080/{GAME_H})/{z}':h='min(ih,iw*{GAME_H}/1080)/{z}':x='clip({x}*iw-ow/2,0,iw-ow)':y='clip({y}*ih-oh/2,0,ih-oh)',scale=1080:{GAME_H},setsar=1[game{p}];\
 [cam{p}][game{p}]vstack=inputs=2",
                 f(cw),
                 f(ch),
@@ -724,6 +737,15 @@ mod tests {
         assert_eq!(parse(&json!({"bild": {"layout": "geteilt"}})).unwrap().layout, Layout::Ganz);
         let b = parse(&json!({"bild": {"layout": "geteilt", "x": 40, "cam": {"x": 90, "y": 95, "b": 25, "h": 20}}})).unwrap();
         assert_eq!(b.cam, Some(Rect { x: 0.75, y: 0.8, w: 0.25, h: 0.2 }));
+        // geteilt: unten zusätzlich heranzoomen; ohne (echten) Zoom bleibt y neutral
+        let cam = json!({"x": 0, "y": 0, "b": 25, "h": 25});
+        let b = parse(&json!({"bild": {"layout": "geteilt", "x": 50, "y": 60, "zoom": 9, "cam": cam}})).unwrap();
+        assert_eq!((b.layout, b.y, b.zoom), (Layout::Geteilt, 0.6, ZOOM_MAX));
+        let b = parse(&json!({"bild": {"layout": "geteilt", "x": 50, "y": 60, "zoom": 2.5, "cam": cam}})).unwrap();
+        let f = filter(&b, None, None, "x", None);
+        assert!(f.contains("ih*1080/1200)/2.5000'") && f.contains("clip(0.6000*ih-oh/2,0,ih-oh)"), "{f}");
+        let b = parse(&json!({"bild": {"layout": "geteilt", "x": 50, "y": 60, "zoom": 1.02, "cam": cam}})).unwrap();
+        assert_eq!((b.y, b.zoom), (0.5, 1.0));
         // eigene Untertitel im Stream: nur echtes true
         assert!(parse(&json!({"bild": {"untertitel_im_bild": true}})).unwrap().untertitel_im_bild);
         assert!(!parse(&json!({"bild": {"untertitel_im_bild": "true"}})).unwrap().untertitel_im_bild);
@@ -779,6 +801,8 @@ mod tests {
         let f = filter(&Bild::default(), None, None, "pa'pa:platte", Some(FONT));
         assert!(f.contains("twitch.tv/papaplatte") && f.ends_with("[v]"));
         assert!(!filter(&Bild::default(), None, None, "x", None).contains("drawtext"));
+        let f = filter(&Bild::default(), None, None, "pa'pa+re:w+dritter", Some(FONT));
+        assert!(f.contains("text='twitch.tv/papa + rew'"), "{f}");
     }
 
     /// cropdetect-Zeilen: je Eintrag (von_s, bis_s, Box) im Takt von DET_FPS

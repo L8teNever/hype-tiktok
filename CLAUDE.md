@@ -47,6 +47,8 @@
   Schnitt gewollt, aber Clip geladen (`Quelle.zeiten_ok`) → nur Start-Layout. Standbild-Vorschau nimmt `bild.bei(Clip-Mitte − kuerzen.von_s)`.
   Test: `WECHSEL=1 scripts/test/e2e-untertitel.sh` (auch Kürzen).
   „geteilt“ (Cam 1080×720 oben, Spiel 1080×1200 unten, wie Twitchs Hochkant-Clips) ist laut Prompt Standard bei Spiel-Clips mit fester Facecam.
+  Bei „geteilt“ darf Sonnet unten zusätzlich heranzoomen (`zoom` > 1 mit x/y, z. B. gezeigtes TikTok/Hochkant-Video): der Spiel-Ausschnitt
+  wird um den Faktor kleiner (gleiches Seitenverhältnis); `zoom` < 1,05 = keiner, `y` dann neutral 0,5. Gilt auch in `wechsel` und per Opus-Vorschlag.
   Wie `schnitt`: Modellwert wird in `parse_verdict` entfernt, nur `bild::parse` setzt ihn (Prozent → 0..1, geklemmt, Unsinn → „ganz“).
   Ein Filter (`bild::filter`, nur aus Zahlen gebaut) für Upload und Vorschau.
   Unten steht nur `twitch.tv/<Kanal>` (immer y 1344); bei ganz/zoom/Ausschnitt rückt das Bild per `fg_y` nach oben, bis es
@@ -79,6 +81,12 @@
   3 = keine Wortzeiten → Helfer. Schlüssel in `/data/nvidia.json` (0600), nur per Env an das Skript, nie loggen/zurückgeben;
   `POST /api/nvidia` speichert erst nach Probe (1 s Stille). Ton geht dabei an NVIDIA. Test: `NVIDIA=gut|ohne_zeiten|limit
   HELFER=0|1 scripts/test/e2e-untertitel.sh` (Stub `scripts/test/stub-riva.py`, braucht pip `nvidia-riva-client`).
+- Groq-Untertitel (`groq.rs`, Einstellungen „Groq-Untertitel“): gehostetes Whisper large-v3 über Groqs OpenAI-artige HTTP-Schnittstelle
+  (`GROQ_API_URL`, Modell `GROQ_ASR_MODEL`; multipart von Hand gebaut, kein Skript, `verbose_json` mit Wortzeiten → SRT ein Wort je Block).
+  Wird VOR NVIDIA gefragt: Reihenfolge in `untertitel::versuch` Groq → NVIDIA → PC-Helfer (nur mit `helfer_whisper`) → keine Untertitel.
+  429 → Pause laut `retry-after` (30–3600 s, sonst 600 s), Text ohne Wortzeiten → nächster Weg. Schlüssel in `/data/groq.json` (0600),
+  nur als Bearer an Groq, nie loggen/zurückgeben; `POST /api/groq` speichert erst nach Probe (1 s Stille). Ton geht dabei an Groq.
+  Test: `GROQ=gut|ohne_zeiten|limit scripts/test/e2e-untertitel.sh` (Stub `scripts/test/stub-groq.py`, Port 9933).
 - Gleiche Szene, mehrere Clips (`moment.rs`): gleicher Kanal + Zeitspannen überdecken sich ≥ 50 % der kürzeren (VOD-Sekunden
   bei gleicher Aufzeichnung, sonst Erstellzeit ≈ Clip-Ende; andere Aufzeichnung = nie gleich). `beste_zuerst` ordnet je Szene
   nach Views/Länge; jeder Treffer kommt in `momente` (2 Tage, mit Sonnets Schnitt als Spanne, alte Zustände per
@@ -89,6 +97,16 @@
   (meiste Views zuerst) bzw. werden wie `unterwegs`-Szenen zurückgestellt; Sonnet bekommt die Nachbar-Treffer nummeriert (Abstand,
   Länge, deren eigenes `grund`, gesäubert per `clean_lehre`, nie Titel) und darf `gleiche_szene_wie: Nr` sagen → `parse_gleich`
   (nur Nummer aus der Liste) → `doppelt_merken`. Test: `scripts/test/e2e-moment.sh`.
+- Zweite Sicht (`duo.rs`, Einstellung `zweite_sicht`, Standard an): Sonnet bekommt den Stream-Titel (fremder Text, nur Daten) und darf
+  `mitstreamer: "kanalname"` nennen → `duo::parse_name` (3–25 Zeichen a–z/0–9/_, nie der eigene Kanal) → `duo::suchen` (Helix `/videos`:
+  eigene Startzeit + `vod_offset` → Aufzeichnung des anderen, die da lief) → `Verdict.partner{kanal, video_id, versatz_s}` (nur Code setzt
+  es, Modellwert `partner` wird entfernt; nur bei Clips mit Aufzeichnung). Beim Rendern (`tiktok::fetch_source` → `duo::mischen`, nach
+  Schnitt/Kürzen): Fenster der fremden Aufzeichnung laden (Clip: ± halbe Länge + 30 s, eigener Schnitt: ± 20 s), Ton beider Dateien
+  abgleichen (8 kHz, je 10 ms 16 Tonhöhen-Bänder, normierte Korrelation; nur bei Güte ≥ `MIN_R` und zweitbester Stelle ≤ 75 % davon),
+  dann `src` durch ein fertiges 1080×1920 ersetzen (oben eigene Sicht als 9:8-Streifen um Sonnets x, unten der andere, Ton vom eigenen).
+  Danach `Quelle.duo`: Layout fest „ganz“ (Sonnets/Opus' Bild gilt dafür nicht, Hook/`untertitel_im_bild` bleiben), kein `content_box`,
+  unten `twitch.tv/a + b`. Jeder Fehler (keine Aufzeichnung, Ton passt nicht, Schnitt nicht ladbar) → Video wie ohne. Die Standbild-Vorschau
+  zeigt nur die eigene Sicht. An echten Streams ungeprüft. Test: `DUO=gut|fremd|kein_vod scripts/test/e2e-duo.sh`.
 - TikTok-Worker (`tiktok::run_worker`): `VORBEREITER` (3) Schleifen bereiten gleichzeitig vor (`naechster` markiert unter dem Lock als
   `laedt` → `vorbereiten`: laden, kürzen, rendern, Endkontrolle → Status `bereit`), EIN `hochlader` postet nacheinander (nie zwei Uploads
   gleichzeitig). Höchstens `BEREIT_MAX` (2) fertige Videos auf Vorrat; Tageslimit zählt Hochgeladenes + alles in Arbeit; „Jetzt posten“
@@ -142,5 +160,14 @@
   Oberfläche: Einstellungen „PC-Helfer“ (`GET /api/helfer` inkl. Schlüssel, `POST /api/helfer/token`). Standard-Adresse
   `http://10.7.0.1:8464` (Cloudflare-WARP-Route, ohne Access). Test: `HELFER=1|weg scripts/test/e2e-untertitel.sh`
   (braucht `cargo build` in `helfer/`). Windows-Build lokal: `cargo build --release --target x86_64-pc-windows-gnu` (mingw).
+- YouTube Shorts (`youtube_web.rs`, Skript `scripts/youtube-web.mjs`, Aufruf `YOUTUBE_WEB_CMD`): Browser-Modus wie bei TikTok (inoffiziell,
+  eigener Clip-Kanal, Login per Cookie-Export von youtube.com als JSON/cookies.txt, Profil `/data/youtube-web-profil`, über dasselbe VPN,
+  ohne Sonnet-Hilfe). Nach jedem direkten TikTok-Post (`hochlader`, Status `gepostet*`) kopiert `einreihen` das fertige Video nach
+  `work/youtube/<id>.mp4` + `.json` (Titel ≤ 100 Zeichen, Beschreibung + Hashtags + `#shorts`); ein eigener Worker lädt nacheinander hoch –
+  TikTok wartet nie darauf. Zustand und Einstellungen (auto/privat/max_day 1–100, Posts 7 Tage, letzter Fehler) in `/data/youtube-web.json`
+  (0600), nicht in `state.json`; API `/api/youtube/web*`. Max. 2 Versuche je Video, Schlange max. 20, älter als 24 h → weg,
+  „Tageslimit“ von YouTube → 6 h Pause, Sitzung weg → getrennt (Videos bleiben liegen). Regeln wie bei TikTok: Cookies nie loggen/zurückgeben,
+  bei „privat“ abbrechen statt öffentlich, Erfolg nur bei eindeutigem Signal. Die Selektoren fürs echte Studio sind ungeprüft
+  (nur gegen `scripts/test/stub-ytstudio.mjs` getestet). Test: `[YT_PRIVAT=1] scripts/test/e2e-youtube.sh`.
 - Texte und Kommentare auf Deutsch.
 - Prüfen: `cargo build --locked` ohne Warnungen, `cargo test`; Oberfläche im Browser testen.

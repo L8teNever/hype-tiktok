@@ -194,6 +194,51 @@ impl Twitch {
         tokio::fs::write(path, res.bytes().await?).await?;
         Ok(())
     }
+    /// eine Aufzeichnung (für Startzeit und Stream-Titel)
+    pub async fn video(&self, cfg: &Config, id: &str) -> anyhow::Result<Vod> {
+        let v = self.get(cfg, "/videos", &[("id", id.to_string())]).await?;
+        vod(&v["data"][0]).ok_or_else(|| anyhow::anyhow!("Aufzeichnung {id} nicht gefunden"))
+    }
+
+    /// die letzten Stream-Aufzeichnungen eines Kanals (neueste zuerst)
+    pub async fn aufzeichnungen(&self, cfg: &Config, user_id: &str) -> anyhow::Result<Vec<Vod>> {
+        let q = [("user_id", user_id.to_string()), ("type", "archive".to_string()), ("first", "20".to_string())];
+        let v = self.get(cfg, "/videos", &q).await?;
+        Ok(v["data"].as_array().map(|a| a.iter().filter_map(vod).collect()).unwrap_or_default())
+    }
+}
+
+/// Stream-Aufzeichnung laut Helix
+pub struct Vod {
+    pub id: String,
+    /// Beginn (Unix-Sekunden)
+    pub start: u64,
+    pub dauer_s: f64,
+    pub titel: String,
+}
+
+fn vod(v: &Value) -> Option<Vod> {
+    Some(Vod {
+        id: v["id"].as_str()?.to_string(),
+        start: parse_rfc3339(v["created_at"].as_str()?)?,
+        dauer_s: parse_dauer(v["duration"].as_str().unwrap_or_default()),
+        titel: v["title"].as_str().unwrap_or_default().to_string(),
+    })
+}
+
+/// Twitch-Dauer „3h8m33s“ → Sekunden (Unlesbares zählt 0)
+pub fn parse_dauer(s: &str) -> f64 {
+    let (mut summe, mut zahl) = (0u64, 0u64);
+    for c in s.chars() {
+        match c {
+            '0'..='9' => zahl = zahl.saturating_mul(10).saturating_add(c as u64 - '0' as u64),
+            'h' => (summe, zahl) = (summe + zahl.saturating_mul(3600), 0),
+            'm' => (summe, zahl) = (summe + zahl.saturating_mul(60), 0),
+            's' => (summe, zahl) = (summe + zahl, 0),
+            _ => return 0.0,
+        }
+    }
+    summe.min(7 * 86400) as f64
 }
 
 pub fn now_unix() -> u64 {

@@ -272,13 +272,14 @@ pub async fn erstellen(app: &App, src: &Path, out: &Path, mit_ut: bool, zensiere
 }
 
 async fn versuch(app: &App, src: &Path, out: &Path, mit_ut: bool, zensieren: bool) -> anyhow::Result<Ton> {
-    // Reihenfolge: NVIDIA (gehostet, keine Serverlast) → PC-Helfer → keine Untertitel.
+    // Reihenfolge: Groq → NVIDIA (beide gehostet, keine Serverlast) → PC-Helfer → keine Untertitel.
     // Whisper auf dem Server selbst nie – der ist mit den Prüfungen schon voll (Wunsch des Nutzers).
+    let groq = crate::groq::bereit(app);
     let nvidia = crate::nvidia::bereit(app);
     // Einstellung `helfer_whisper` aus → der PC rendert nur, Whisper dort bleibt weg.
     let pc = app.state.lock().unwrap().settings.helfer_whisper;
-    if !nvidia && !(pc && crate::helfer::online(app)) {
-        anyhow::bail!("weder NVIDIA noch PC-Helfer da – Untertitel/Zensur nur über sie");
+    if !groq && !nvidia && !(pc && crate::helfer::online(app)) {
+        anyhow::bail!("weder Groq/NVIDIA noch PC-Helfer da – Untertitel/Zensur nur über sie");
     }
     let wav = out.with_extension("ut.wav");
     let base = out.with_extension("ut");
@@ -289,12 +290,13 @@ async fn versuch(app: &App, src: &Path, out: &Path, mit_ut: bool, zensieren: boo
         .arg(&wav);
     crate::tiktok::run_cmd(cmd, "ffmpeg (Ton)", 120).await?;
     let srt_pfad = base.with_extension("ut.srt");
-    let ok = (nvidia && crate::nvidia::transkribieren(app, &wav, &srt_pfad).await)
+    let ok = (groq && crate::groq::transkribieren(app, &wav, &srt_pfad).await)
+        || (nvidia && crate::nvidia::transkribieren(app, &wav, &srt_pfad).await)
         || (pc && crate::helfer::online(app) && crate::helfer::whisper(app, &wav, &["-ml", "1", "-sow", "-osrt"], &srt_pfad, true).await);
     let _ = tokio::fs::remove_file(&wav).await;
     if !ok {
         let _ = tokio::fs::remove_file(&srt_pfad).await;
-        anyhow::bail!("weder NVIDIA noch PC-Helfer haben Untertitel geliefert");
+        anyhow::bail!("weder Groq/NVIDIA noch PC-Helfer haben Untertitel geliefert");
     }
     let srt = tokio::fs::read_to_string(&srt_pfad).await;
     let _ = tokio::fs::remove_file(&srt_pfad).await;

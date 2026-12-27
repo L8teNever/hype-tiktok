@@ -10,12 +10,15 @@ mod bild;
 mod moment;
 mod claude;
 mod helfer;
+mod groq;
 mod nvidia;
 mod config;
+mod duo;
 mod login;
 mod pipeline;
 mod tiktok;
 mod tiktok_web;
+mod youtube_web;
 mod twitch;
 mod untertitel;
 mod video;
@@ -85,6 +88,7 @@ async fn main() -> anyhow::Result<()> {
     bild::clear_rendered(&app);
     tokio::spawn(pipeline::run_loop(app.clone()));
     tokio::spawn(tiktok::run_worker(app.clone()));
+    tokio::spawn(youtube_web::run_worker(app.clone()));
     tokio::spawn(vpn::boot(app.clone()));
 
     let api = Router::new()
@@ -111,9 +115,15 @@ async fn main() -> anyhow::Result<()> {
         .route("/tiktok/web/login", post(tiktok_web::login))
         .route("/tiktok/web/logout", post(tiktok_web::logout))
         .route("/tiktok/web/screenshot", get(tiktok_web::screenshot))
+        .route("/youtube/web", get(youtube_web::status))
+        .route("/youtube/web/login", post(youtube_web::login))
+        .route("/youtube/web/logout", post(youtube_web::logout))
+        .route("/youtube/web/settings", post(youtube_web::settings))
+        .route("/youtube/web/screenshot", get(youtube_web::screenshot))
         .route("/vpn", get(vpn::status).put(vpn::put).delete(vpn::remove))
         .route("/vpn/check", post(vpn::check))
         .route("/nvidia", get(nvidia::status).post(nvidia::setzen).delete(nvidia::entfernen))
+        .route("/groq", get(groq::status).post(groq::setzen).delete(groq::entfernen))
         .route("/helfer", get(helfer::status))
         .route("/helfer/token", post(helfer::token_neu))
         .route("/helfer/auftrag", get(helfer::abholen))

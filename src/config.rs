@@ -36,12 +36,17 @@ pub struct Config {
     pub outro_file: String,
     /// Befehl für den Browser-Upload (inoffiziell, eigenes Clip-Konto); Argumente werden angehängt
     pub tiktok_web_cmd: String,
+    /// Aufruf des YouTube-Browser-Skripts (`youtube_web.rs`)
+    pub youtube_web_cmd: String,
     /// whisper.cpp für das Transkript des Clip-Tons (Sonnet-Prüfung)
     pub whisper_bin: String,
     pub whisper_model: String,
     pub whisper_threads: u32,
     /// Untertitel über NVIDIAs gehostetes Whisper (Skript mit nvidia-riva-client; Server/Funktion per NVIDIA_ASR_* im Skript)
     pub nvidia_asr_cmd: String,
+    /// Untertitel über Groqs gehostetes Whisper (OpenAI-artige HTTP-Schnittstelle)
+    pub groq_api: String,
+    pub groq_model: String,
     /// VPN für den TikTok-Browser (WireGuard → SOCKS5 im Container)
     pub wireproxy_bin: String,
     pub vpn_socks_port: u16,
@@ -78,10 +83,13 @@ impl Config {
             ffmpeg_bin: var("FFMPEG_BIN").unwrap_or_else(|| "ffmpeg".into()),
             outro_file: var("OUTRO_FILE").unwrap_or_else(|| "/opt/hype/outro.mp4".into()),
             tiktok_web_cmd: var("TIKTOK_WEB_CMD").unwrap_or_else(|| "xvfb-run -a node /opt/tiktok-web/tiktok-web.mjs".into()),
+            youtube_web_cmd: var("YOUTUBE_WEB_CMD").unwrap_or_else(|| "xvfb-run -a node /opt/tiktok-web/youtube-web.mjs".into()),
             whisper_bin: var("WHISPER_BIN").unwrap_or_else(|| "whisper-cli".into()),
             whisper_model: var("WHISPER_MODEL").unwrap_or_else(|| "/opt/whisper/ggml-base.bin".into()),
             whisper_threads: var("WHISPER_THREADS").and_then(|p| p.parse().ok()).unwrap_or(4),
             nvidia_asr_cmd: var("NVIDIA_ASR_CMD").unwrap_or_else(|| "python3 /opt/hype/nvidia-asr.py".into()),
+            groq_api: var("GROQ_API_URL").unwrap_or_else(|| "https://api.groq.com/openai/v1".into()),
+            groq_model: var("GROQ_ASR_MODEL").unwrap_or_else(|| "whisper-large-v3".into()),
             wireproxy_bin: var("WIREPROXY_BIN").unwrap_or_else(|| "wireproxy".into()),
             vpn_socks_port: var("VPN_SOCKS_PORT").and_then(|p| p.parse().ok()).unwrap_or(25344),
             vpn_check_url: var("VPN_CHECK_URL").unwrap_or_else(|| "https://api.ipify.org".into()),

@@ -73,7 +73,7 @@ echo "--- Treffer + Bild"
 curl -s $A/state | python3 -c '
 import json,sys
 h=json.load(sys.stdin)["hits"][0]; b=h["stage2"]["bild"]; print(json.dumps(b, ensure_ascii=False)); print(h["post"])
-assert b["layout"]=="geteilt" and abs(b["x"]-0.6)<1e-9 and b["cam"]["w"]==0.22 and b["text"]=="Er fällt schon wieder", b' || fail=1
+assert b["layout"]=="geteilt" and abs(b["x"]-0.6)<1e-9 and b["cam"]["w"]==0.22 and "text" not in b, b' || fail=1
 echo "--- Standbild gesichert?"; ls "$T/data/work/vorschau/" ; [ -f "$T/data/work/vorschau/BildClip1.src.jpg" ] || fail=1
 echo "--- Vorschau"; curl -s -o "$T/vorschau.jpg" -w "%{http_code} %{content_type}\n" $A/hits/BildClip1/preview
 ffprobe -v error -show_entries stream=width,height -of csv=p=0 "$T/vorschau.jpg" | grep -q "1080,1920" || fail=1

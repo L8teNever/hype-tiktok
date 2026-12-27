@@ -6,6 +6,7 @@
 # WECHSEL=1: 10-s-Clip, Sonnet plant „erst nur Cam, ab 6 s geteilt“ → gekürzt auf 1,5–10 s, Bilder bei 1,2/4/4,8/6,5 s (/tmp/e2e-ut-*-4.0s.jpg …).
 # NVIDIA=gut|ohne_zeiten|limit: Untertitel über den Riva-Nachbau (scripts/test/stub-riva.py, braucht pip nvidia-riva-client);
 #   gut → piept auch ohne Helfer, ohne_zeiten/limit → Rückfall PC-Helfer (mit HELFER=1). Schlüssel darf nirgends auftauchen.
+# GROQ=gut|ohne_zeiten|limit: dasselbe über den Groq-Nachbau (scripts/test/stub-groq.py); Groq wird vor NVIDIA gefragt.
 # Voraussetzung: cargo build, node + playwright in /opt/tiktok-web, ffmpeg, python3.
 set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -74,10 +75,14 @@ python3 "$T/twitch.py" & TP=$!
 NVIDIA=${NVIDIA:-0}
 NVKEY=nvapi-test-0123456789abcdef
 [ "$NVIDIA" != 0 ] && { STUB_RIVA=$NVIDIA python3 "$ROOT/scripts/test/stub-riva.py" > "$T/riva.log" 2>&1 & RP=$!; }
+GROQ=${GROQ:-0}
+GQKEY=gsk_test0123456789abcdefgh
+[ "$GROQ" != 0 ] && { STUB_GROQ=$GROQ python3 "$ROOT/scripts/test/stub-groq.py" > "$T/groq.log" 2>&1 & GP=$!; }
 cp "$ROOT/scripts/tiktok-web.mjs" /opt/tiktok-web/tiktok-web.mjs
 node "$ROOT/scripts/test/stub-studio.mjs" >/dev/null & SP=$!
 export APP_PASSWORD= DATA_DIR="$T/data" PORT=18081 YTDLP_BIN="$T/ytdlp" CLAUDE_BIN="$T/claude" STAGE2_MODEL=sonnet STAGE1_MODEL=haiku \
   TWITCH_CLIENT_ID=x TWITCH_CLIENT_SECRET=y TWITCH_API_URL=http://127.0.0.1:9922 TWITCH_AUTH_URL=http://127.0.0.1:9922/token \
+  GROQ_API_URL=http://127.0.0.1:9933 \
   NVIDIA_ASR_CMD="env NVIDIA_ASR_SERVER=127.0.0.1:50077 NVIDIA_ASR_SSL=0 python3 $ROOT/scripts/nvidia-asr.py" \
   TWITCH_CHANNELS=xqc WHISPER_BIN="$T/whisper" WHISPER_MODEL="$T/model.bin" \
   TIKTOK_WEB_CMD="env TT_BASE_URL=http://127.0.0.1:9911 TT_HEADLESS=1 node /opt/tiktok-web/tiktok-web.mjs"
@@ -106,6 +111,13 @@ if [ "$NVIDIA" != 0 ]; then
   curl -s -XPOST $A/nvidia -H 'content-type: application/json' -d "{\"key\":\"$NVKEY\",\"sprache\":\"de\"}" | python3 -c 'import json,sys; d=json.load(sys.stdin); print("NVIDIA:", d); assert d["gesetzt"] and d["sprache"] == "de"' || fail=1
   [ "$(stat -c %a "$T/data/nvidia.json")" = 600 ] || { echo "nvidia.json nicht 0600"; fail=1; }
 fi
+if [ "$GROQ" != 0 ]; then
+  c=$(curl -s -o "$T/gq.json" -w '%{http_code}' -XPOST $A/groq -H 'content-type: application/json' -d '{"key":"gsk_falsch0123456789abcdefgh","sprache":"de"}')
+  echo "falscher Groq-Schlüssel: $c $(cat "$T/gq.json")"
+  [ "$c" = 502 ] && [ ! -e "$T/data/groq.json" ] || { echo "falscher Groq-Schlüssel angenommen"; fail=1; }
+  curl -s -XPOST $A/groq -H 'content-type: application/json' -d "{\"key\":\"$GQKEY\",\"sprache\":\"de\"}" | python3 -c 'import json,sys; d=json.load(sys.stdin); print("Groq:", d); assert d["gesetzt"] and d["sprache"] == "de"' || fail=1
+  [ "$(stat -c %a "$T/data/groq.json")" = 600 ] || { echo "groq.json nicht 0600"; fail=1; }
+fi
 curl -s -XPOST $A/tiktok/web/login -H 'content-type: application/json' -d '{"cookie":"sessionid=gut"}' >/dev/null
 curl -s -XPUT $A/settings -H 'content-type: application/json' -d '{"tiktok_privat":true,"thumbnail":true,"helfer_whisper":true}' >/dev/null
 # erster Poll legt „ab jetzt“ fest, der zweite findet den (5 s in der Zukunft datierten) Clip
@@ -127,7 +139,7 @@ if [ "${WECHSEL:-0}" = 1 ]; then
   ffprobe -v error -show_entries format=duration -of csv=p=0 "$V" | python3 -c 'import sys; d=float(sys.stdin.read()); print("Videolänge:", d); assert abs(d-8.5)<0.3, "nicht gekürzt"' || fail=1
 fi
 # Untertitel/Zensur nur über den PC-Helfer: ohne ihn rechnet der Server kein Whisper → kein Piep
-PIEP=$([ "$HELFER" = 1 ] || [ "$NVIDIA" = gut ] && echo 1 || echo 0)
+PIEP=$([ "$HELFER" = 1 ] || [ "$NVIDIA" = gut ] || [ "$GROQ" = gut ] && echo 1 || echo 0)
 echo "--- Ton um 1,25 s: Piep erwartet = $PIEP"
 PIEP=$PIEP python3 - "$V" <<'PY' || fail=1
 import subprocess, sys, struct, math
@@ -140,7 +152,7 @@ assert (b > 5*a) if os.environ["PIEP"] == "1" else (a > 5*b)
 PY
 if [ "$HELFER" = 1 ]; then
   echo "--- Helfer:"; cat "$T/helfer.log"
-  if [ "$NVIDIA" = gut ]; then
+  if [ "$NVIDIA" = gut ] || [ "$GROQ" = gut ]; then
     grep -q "PC-Helfer: Whisper fertig" "$T/server.log" && { echo "Helfer hat Whisper gerechnet, obwohl NVIDIA geht"; fail=1; }
   else
     grep -q "PC-Helfer: Whisper fertig" "$T/server.log" || { echo "Helfer hat kein Whisper gerechnet"; fail=1; }
@@ -165,6 +177,18 @@ if [ "$NVIDIA" != 0 ]; then
   for f in "$T/server.log" "$T/helfer.log"; do [ -e "$f" ] && grep -q "$NVKEY" "$f" && { echo "Schlüssel im Log $f"; fail=1; }; done
   for u in state nvidia settings; do curl -s $A/$u | grep -q "$NVKEY" && { echo "Schlüssel in /api/$u"; fail=1; }; done
 fi
-kill $BP $SP $TP ${HP:-} ${RP:-} 2>/dev/null
+if [ "$GROQ" != 0 ]; then
+  echo "--- Groq:"; cat "$T/groq.log"; grep -E "Groq" "$T/server.log" | tail -3
+  curl -s $A/groq | python3 -c 'import json,sys; print("Status:", json.load(sys.stdin))'
+  case "$GROQ" in
+    gut) grep -q "Groq: 3 Wörter" "$T/server.log" || { echo "Groq nicht genutzt"; fail=1; }
+         [ "$NVIDIA" != 0 ] && grep -q "NVIDIA: " "$T/server.log" && { echo "NVIDIA gefragt, obwohl Groq geht"; fail=1; } ;;
+    ohne_zeiten) grep -q "Groq liefert keine Wortzeiten" "$T/server.log" || { echo "fehlende Wortzeiten nicht erkannt"; fail=1; } ;;
+    limit) curl -s $A/groq | python3 -c 'import json,sys; p=json.load(sys.stdin)["pause_s"]; assert p and 60 < p <= 120, p' || { echo "keine Pause nach Limit"; fail=1; } ;;
+  esac
+  for f in "$T/server.log" "$T/helfer.log"; do [ -e "$f" ] && grep -q "$GQKEY" "$f" && { echo "Schlüssel im Log $f"; fail=1; }; done
+  for u in state groq nvidia settings; do curl -s $A/$u | grep -q "$GQKEY" && { echo "Schlüssel in /api/$u"; fail=1; }; done
+fi
+kill $BP $SP $TP ${HP:-} ${RP:-} ${GP:-} 2>/dev/null
 [ $fail = 0 ] && echo "E2E OK" || { echo "E2E FEHLER"; tail -20 "$T/server.log"; }
 exit $fail

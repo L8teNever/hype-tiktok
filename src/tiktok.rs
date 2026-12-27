@@ -477,6 +477,10 @@ async fn hochlader(app: App) {
         match hochladen(&app, &clip).await {
             Ok((status, detail)) => {
                 FAILS.store(0, Ordering::Relaxed);
+                // direkt gepostet → dasselbe Video auch für YouTube vormerken (eigener Worker, TikTok wartet nicht)
+                if status.starts_with("gepostet") {
+                    crate::youtube_web::einreihen(&app, &clip, &dateien(&app, &clip.id).1).await;
+                }
                 set_job(&app, &clip.id, &status, &detail)
             }
             Err(e) => fehler_merken(&app, &clip.id, &e),
@@ -566,12 +570,18 @@ pub struct Quelle {
     pub ton: crate::untertitel::Ton,
     /// Quelle ist die, auf die sich Sonnets Wechsel-Zeiten beziehen (nicht: Schnitt gewollt, aber Clip genommen)
     pub zeiten_ok: bool,
+    /// zweite Sicht liegt schon in der Quelle (fertiges Hochformat, `duo::mischen`): Kanalname des Mitstreamers
+    pub duo: Option<String>,
 }
 
 /// Sonnets Bild für diese Quelle: passen die Wechsel-Zeiten nicht (Schnitt gewollt, Clip geladen) → nur das Start-Layout
 fn bild_von(app: &App, clip_id: &str, q: &Quelle) -> crate::bild::Bild {
     let st = app.state.lock().unwrap();
     let b = st.hits.iter().find(|h| h.clip.id == clip_id).and_then(|h| h.stage2.as_ref()).and_then(|v| v.bild.clone()).unwrap_or_default();
+    if q.duo.is_some() {
+        // Quelle ist schon 1080×1920 (zwei Sichten übereinander) → nur einpassen, Sonnets/Opus' Layout gilt dafür nicht
+        return crate::bild::Bild { hook: b.hook, untertitel_im_bild: b.untertitel_im_bild, ..Default::default() };
+    }
     if q.zeiten_ok { b } else { b.bei(0.0) }
 }
 
@@ -598,11 +608,15 @@ pub async fn fetch_source(
     out: &FsPath,
     report: &(dyn Fn(&str, &str) + Sync),
 ) -> anyhow::Result<Quelle> {
-    let (schnitt, kuerzen) = {
+    let (schnitt, kuerzen, partner, x_oben) = {
         let st = app.state.lock().unwrap();
         let v = st.hits.iter().find(|h| h.clip.id == clip.id).and_then(|h| h.stage2.as_ref());
-        (v.and_then(|v| v.schnitt.clone()), v.and_then(|v| v.kuerzen))
+        // Streifen der eigenen Sicht: Sonnets x, wenn es eins gewählt hat (zoom/geteilt), sonst Mitte
+        let x = v.and_then(|v| v.bild.as_ref()).filter(|b| matches!(b.layout, crate::bild::Layout::Zoom | crate::bild::Layout::Geteilt)).map_or(0.5, |b| b.x);
+        let partner = v.and_then(|v| v.partner.clone()).filter(|_| st.settings.zweite_sicht);
+        (v.and_then(|v| v.schnitt.clone()), v.and_then(|v| v.kuerzen), partner, x)
     };
+    let schnitt_ab = schnitt.as_ref().map(|c| c.start_s);
     let mut from_vod = false;
     let wanted_cut = schnitt.is_some();
     if let Some(c) = schnitt {
@@ -618,15 +632,37 @@ pub async fn fetch_source(
     }
     // Sonnets Kürzung (nur am Clip): genau schneiden, danach zählt alles (Untertitel, Ausschnitt, Wechsel) ab dem neuen Beginn
     let mut zeiten_ok = from_vod || !wanted_cut;
+    let mut gekuerzt_ab = 0.0;
     if let (Some(k), false) = (kuerzen, wanted_cut) {
         report("schneidet", &format!("Clip wird gekürzt ({:.0}–{:.0} s)", k.von_s, k.bis_s));
-        if let Err(e) = kuerzen_datei(app, src, k.von_s, k.bis_s).await {
-            tracing::warn!("Kürzen von {} fehlgeschlagen, nehme den ganzen Clip: {e}", clip.id);
-            zeiten_ok = false;
+        match kuerzen_datei(app, src, k.von_s, k.bis_s).await {
+            Ok(()) => gekuerzt_ab = k.von_s,
+            Err(e) => {
+                tracing::warn!("Kürzen von {} fehlgeschlagen, nehme den ganzen Clip: {e}", clip.id);
+                zeiten_ok = false;
+            }
+        }
+    }
+    // zweite Sicht (Mitstreamer zur selben Zeit): wo die Quelle in der eigenen Aufzeichnung beginnt – beim Schnitt genau,
+    // beim Clip nur grob (Twitchs Stelle liegt irgendwo zwischen Anfang und Ende, ±30 s); den Rest findet der Ton-Abgleich
+    let mut duo = None;
+    if let Some(p) = partner {
+        let wo = match (from_vod, schnitt_ab, clip.vod_offset) {
+            (true, Some(ab), _) => Some((ab, crate::duo::SPIEL_SCHNITT_S)),
+            (false, None, Some(off)) => Some((off - clip.duration / 2.0 + gekuerzt_ab, clip.duration / 2.0 + crate::duo::SPIEL_CLIP_S)),
+            _ => None,
+        };
+        if let Some((start, spiel)) = wo {
+            report("laedt", &format!("zweite Sicht von {} wird geladen und abgeglichen", p.kanal));
+            match crate::duo::mischen(app, src, &p, start, spiel, x_oben).await {
+                Ok(()) => duo = Some(p.kanal.clone()),
+                Err(e) => tracing::warn!("Zweite Sicht für {} ({}) nicht möglich, Video ohne: {e}", clip.id, p.kanal),
+            }
         }
     }
     report("schneidet", "wird ins Hochformat gebracht");
-    let aus = crate::bild::content_box(app, src).await;
+    // fertiges Doppelbild: kein „fast schwarz“-Ausschnitt suchen
+    let aus = if duo.is_some() { None } else { crate::bild::content_box(app, src).await };
     let (mit_ut, zensieren) = {
         let s = &app.state.lock().unwrap().settings;
         (s.untertitel, s.zensieren)
@@ -635,7 +671,7 @@ pub async fn fetch_source(
         report("schneidet", if mit_ut { "Untertitel werden erstellt" } else { "Ton wird auf Schimpfwörter geprüft" });
     }
     let ton = crate::untertitel::erstellen(app, src, out, mit_ut, zensieren).await;
-    Ok(Quelle { aus, ton, zeiten_ok })
+    Ok(Quelle { aus, ton, zeiten_ok, duo })
 }
 
 /// Auto-Modus: rendern, Opus schauen lassen; schlägt es ein anderes Hochformat vor, einmal neu rendern und nochmal schauen.
@@ -789,7 +825,12 @@ async fn render(
             }
         }
     };
-    let res = render_mit(app, src, out, channel, bild, q, ass).await;
+    // mit zweiter Sicht stehen beide Kanäle unten
+    let kanaele = match &q.duo {
+        Some(d) => format!("{channel}+{d}"),
+        None => channel.to_string(),
+    };
+    let res = render_mit(app, src, out, &kanaele, bild, q, ass).await;
     if ass.is_some() {
         let _ = tokio::fs::remove_file(&ass_pfad).await;
     }

@@ -151,6 +151,8 @@ async function refresh() {
   refreshVpn();
   refreshHelfer();
   refreshNvidia();
+  refreshGroq();
+  refreshYoutube();
   if (!state.settingsDirty) fillSettings();
 }
 
@@ -208,7 +210,7 @@ function renderHits() {
         ${h.auch ? `<div class="meta" title="Dieselbe Szene wurde mehrfach geclippt – daraus wird nur dieses eine TikTok">👥 ${h.auch === 1 ? "1 weiterer Clip" : esc(h.auch) + " weitere Clips"} von derselben Szene (übersprungen)</div>` : ""}
         <div class="why">${esc(v2.grund)}${v2.gesehen ? ` <span class="seen" title="Das hat Sonnet vom Clip gesehen">👁 ${esc(v2.gesehen)}</span>` : ""}</div>
         ${v2.tiktok_idee ? `<div class="idea">💡 ${esc(v2.tiktok_idee)}</div>` : ""}
-        ${cutLine(v2.schnitt)}${kurzLine(v2.kuerzen, v2.schnitt, c.duration)}
+        ${cutLine(v2.schnitt)}${kurzLine(v2.kuerzen, v2.schnitt, c.duration)}${duoLine(v2.partner)}
         ${bildLine(v2.bild)}
         ${v1.grund ? `<div class="pre"><span>Vorfilter</span> ${esc(v1.grund)}</div>` : ""}
         ${ttLine(h)}
@@ -234,6 +236,12 @@ function cutLine(c) {
   const ts = `${Math.floor(t / 3600)}h${Math.floor((t % 3600) / 60)}m${t % 60}s`;
   return `<div class="cut">✂ Gepostet wird ein eigener Schnitt aus dem Stream (${Math.floor(len / 60)}:${String(len % 60).padStart(2, "0")}) ·
     <a href="https://www.twitch.tv/videos/${c.video_id}?t=${ts}" target="_blank" rel="noopener">im VOD ansehen</a></div>`;
+}
+
+// zweite Sicht: Mitstreamer zur selben Zeit (Kanalname ist vom Server geprüft: nur a–z, 0–9, _)
+function duoLine(p) {
+  if (!p || !/^[a-z0-9_]{3,25}$/.test(p.kanal || "")) return "";
+  return `<div class="cut">👥 Zweite Sicht: twitch.tv/${p.kanal} kommt darunter, wenn der Ton beider Streams zusammenpasst</div>`;
 }
 
 // Sonnets Kürzung am Clip (gilt nur ohne eigenen Schnitt)
@@ -461,6 +469,7 @@ function renderTikTok() {
   $("s-tt-ut").checked = s.untertitel !== false;
   $("s-tt-hook").checked = s.hook !== false;
   $("s-tt-outro").checked = s.outro !== false;
+  $("s-tt-duo").checked = s.zweite_sicht !== false;
   $("s-tt-zensur").checked = s.zensieren !== false;
   $("s-tt-hw").checked = s.helfer_whisper === true;
   renderLehren();
@@ -577,6 +586,68 @@ $("helfer-neu").onclick = async () => {
   try { $("helfer-token").value = (await api("/helfer/token", { method: "POST" })).token; } catch (err) { alert(err.message); }
 };
 
+// ---------- YouTube Shorts (Browser-Modus, Cookies bleiben auf dem Server) ----------
+function renderYoutube(y) {
+  const info = $("yt-info");
+  info.classList.remove("ok", "bad");
+  if (y.connected) {
+    const teile = [`Verbunden ✓${y.user ? " (Kanal " + y.user + ")" : ""}`, `${y.heute} von ${y.max_day} heute`];
+    if (y.wartend) teile.push(`${y.wartend} warten`);
+    if (y.pause) teile.push("Pause: YouTube meldet Tageslimit");
+    if (y.fehler) teile.push("letzter Fehler: " + y.fehler);
+    info.textContent = teile.join(" · ");
+    info.classList.add(y.fehler || y.pause ? "bad" : "ok");
+  } else {
+    info.textContent = y.fehler ? "Nicht verbunden – " + y.fehler : "Nicht verbunden – Shorts werden nicht hochgeladen.";
+    if (y.fehler) info.classList.add("bad");
+  }
+  $("yt-form").classList.toggle("hidden", y.connected);
+  $("yt-connect").classList.toggle("hidden", y.connected);
+  $("yt-logout").classList.toggle("hidden", !y.connected);
+  $("yt-shot").classList.toggle("hidden", !y.screenshot);
+  $("yt-auto").checked = !!y.auto;
+  $("yt-privat").checked = !!y.privat;
+  if (document.activeElement !== $("yt-max")) $("yt-max").value = y.max_day;
+  $("yt-letzte").innerHTML = (y.letzte || []).map((p) => {
+    const wann = new Date(p.at * 1000).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+    const ziel = /^https:\/\/(youtu\.be|(www\.)?youtube\.com)\//.test(p.url || "") ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">ansehen</a>` : "ohne Link";
+    return `<li>${esc(wann)} · ${p.privat ? "privat" : "öffentlich"} · ${ziel}</li>`;
+  }).join("");
+}
+
+async function refreshYoutube() {
+  try { renderYoutube(await api("/youtube/web")); } catch { /* nächster Durchlauf */ }
+}
+
+async function saveYoutube() {
+  try {
+    renderYoutube(await api("/youtube/web/settings", { method: "POST", body: {
+      auto: $("yt-auto").checked, privat: $("yt-privat").checked, max_day: Number($("yt-max").value) || 10 } }));
+  } catch (err) { alert(err.message); }
+}
+for (const id of ["yt-auto", "yt-privat", "yt-max"]) $(id).onchange = saveYoutube;
+
+$("yt-connect").onclick = async () => {
+  const cookie = $("yt-cookie").value.trim();
+  if (!cookie) { $("yt-cookie").focus(); return; }
+  const b = $("yt-connect");
+  b.disabled = true; b.textContent = "Prüfe … (bis 1 Min.)";
+  try {
+    renderYoutube(await api("/youtube/web/login", { method: "POST", body: { cookie } }));
+    $("yt-cookie").value = "";
+  } catch (err) {
+    alert("Verbinden fehlgeschlagen: " + err.message);
+    refreshYoutube();
+  } finally {
+    b.disabled = false; b.textContent = "Verbinden";
+  }
+};
+
+$("yt-logout").onclick = async () => {
+  if (!confirm("YouTube trennen? Wartende Shorts werden verworfen.")) return;
+  try { renderYoutube(await api("/youtube/web/logout", { method: "POST" })); } catch (err) { alert(err.message); }
+};
+
 // ---------- NVIDIA-Untertitel (gehostetes Whisper, Schlüssel bleibt auf dem Server) ----------
 function renderNvidia(n) {
   const info = $("nv-info");
@@ -615,6 +686,46 @@ $("nv-save").onclick = async () => {
 $("nv-remove").onclick = async () => {
   if (!confirm("NVIDIA-Schlüssel entfernen? Untertitel gibt es dann nur noch über den PC-Helfer.")) return;
   try { renderNvidia(await api("/nvidia", { method: "DELETE" })); } catch (err) { alert(err.message); }
+};
+
+// ---------- Groq-Untertitel (gehostetes Whisper, wird vor NVIDIA gefragt; Schlüssel bleibt auf dem Server) ----------
+function renderGroq(n) {
+  const info = $("gq-info");
+  info.classList.remove("ok", "bad");
+  const l = n.letzte;
+  const letzte = l ? ` · ${l.text} (vor ${Math.max(1, Math.round(l.vor_s / 60))} min)` : "";
+  if (n.gesetzt) {
+    info.textContent = n.pause_s ? `Pause wegen Anfragelimit (noch ${Math.ceil(n.pause_s / 60)} min) – solange NVIDIA/PC-Helfer${letzte}`
+      : `Eingerichtet ✓${letzte}`;
+    info.classList.add(l && !l.ok ? "bad" : "ok");
+  } else {
+    info.textContent = "Nicht eingerichtet.";
+  }
+  $("gq-remove").classList.toggle("hidden", !n.gesetzt);
+  $("gq-key").placeholder = n.gesetzt ? "gespeichert – nur zum Ändern neu eingeben" : "gsk_…";
+  if (document.activeElement !== $("gq-sprache")) $("gq-sprache").value = n.sprache || "multi";
+}
+
+async function refreshGroq() {
+  try { renderGroq(await api("/groq")); } catch { /* nächster Durchlauf */ }
+}
+
+$("gq-save").onclick = async () => {
+  const b = $("gq-save");
+  b.disabled = true; b.textContent = "Teste …";
+  try {
+    renderGroq(await api("/groq", { method: "POST", body: { key: $("gq-key").value.trim(), sprache: $("gq-sprache").value } }));
+    $("gq-key").value = "";
+  } catch (err) {
+    $("gq-info").textContent = err.message;
+    $("gq-info").classList.add("bad");
+  } finally {
+    b.disabled = false; b.textContent = "Speichern & testen";
+  }
+};
+$("gq-remove").onclick = async () => {
+  if (!confirm("Groq-Schlüssel entfernen?")) return;
+  try { renderGroq(await api("/groq", { method: "DELETE" })); } catch (err) { alert(err.message); }
 };
 
 $("ttw-logout").onclick = async () => {
@@ -687,7 +798,7 @@ function fillSettings() {
 }
 $("settings").oninput = () => { state.settingsDirty = true; };
 // TikTok-Einstellungen speichern sofort
-["s-tt-auto", "s-tt-max", "s-tt-privat", "s-tt-ut", "s-tt-hook", "s-tt-outro", "s-tt-zensur", "s-tt-hw"].forEach((id) => {
+["s-tt-auto", "s-tt-max", "s-tt-privat", "s-tt-ut", "s-tt-hook", "s-tt-outro", "s-tt-duo", "s-tt-zensur", "s-tt-hw"].forEach((id) => {
   $(id).onchange = async () => {
     try {
       state.data = await api("/settings", { method: "PUT", body: {
@@ -696,6 +807,7 @@ $("settings").oninput = () => { state.settingsDirty = true; };
         tiktok_privat: $("s-tt-privat").checked,
         untertitel: $("s-tt-ut").checked,
         outro: $("s-tt-outro").checked,
+        zweite_sicht: $("s-tt-duo").checked,
         hook: $("s-tt-hook").checked,
         zensieren: $("s-tt-zensur").checked,
         helfer_whisper: $("s-tt-hw").checked,

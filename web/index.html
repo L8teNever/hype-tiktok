@@ -135,6 +135,7 @@
           <label class="check"><input type="checkbox" id="s-tt-ut"> Untertitel ins Video (Whisper über NVIDIA oder den PC-Helfer)</label>
           <label class="check"><input type="checkbox" id="s-tt-hook"> Hook-Text am Anfang oben im Video (z. B. „Er hat es nicht kommen sehen“, 4 s)</label>
           <label class="check"><input type="checkbox" id="s-tt-outro"> Outro am Ende („Mehr Clips? Folg halt“, 4 s)</label>
+          <label class="check"><input type="checkbox" id="s-tt-duo"> Zweite Sicht: streamt jemand mit einem anderen Streamer zusammen, dessen Sicht auf denselben Moment darunterlegen (per Ton abgeglichen; nur wenn der andere Kanal Aufzeichnungen hat)</label>
           <label class="check"><input type="checkbox" id="s-tt-zensur"> Schimpfwörter zensieren (Piep im Ton, „f***“ in den Untertiteln – nur mit NVIDIA oder PC-Helfer)</label>
           <label class="check"><input type="checkbox" id="s-tt-hw"> Untertitel/Zensur auch am PC-Helfer rechnen (aus = der PC rendert nur, Untertitel kommen dann nur über NVIDIA)</label>
           <label class="check"><input type="checkbox" id="s-tt-auto"> Auto-Modus: neue Treffer automatisch zu TikTok – Opus schaut sich jedes fertige Video an, lässt es bei Bedarf einmal neu rendern und postet nur, wenn es passt (öffentlich, außer „Nur ich“ ist an; 1–2 Opus-Aufrufe pro Video)</label>
@@ -201,6 +202,64 @@
             </ol>
             <p>Solange das Fenster offen ist, rendert dein PC die Videos und macht die Untertitel. Ist er aus oder klappt etwas nicht,
               macht der Server es wie bisher selbst. Clips laden, Claude und der TikTok-Upload bleiben auf dem Server.</p>
+          </details>
+        </div>
+        <div class="card">
+          <h3 class="sec"><span class="ic">▶️</span>YouTube Shorts</h3>
+          <p id="yt-info" class="muted">Lädt …</p>
+          <div id="yt-form">
+            <label>Cookies deines Clip-Kanals
+              <textarea id="yt-cookie" rows="3" autocomplete="off" spellcheck="false" placeholder="Cookie-Export von youtube.com (JSON oder cookies.txt)"></textarea>
+            </label>
+            <details class="howto">
+              <summary>Wo finde ich das?</summary>
+              <ol>
+                <li>Am PC in Chrome ein <b>Inkognito-Fenster</b> öffnen und auf youtube.com mit dem <b>Clip-Kanal</b> anmelden.</li>
+                <li>Mit der Erweiterung „Cookie-Editor“ (im Inkognito-Modus erlauben) auf youtube.com „Export → JSON“ und alles hier einfügen.</li>
+                <li>Das Inkognito-Fenster <b>schließen, ohne dich abzumelden</b> – sonst wird die Sitzung ungültig.</li>
+              </ol>
+              <p>Inoffiziell, wie der TikTok-Browser-Modus: Google kann die Sitzung ablehnen oder den Kanal sperren. Die Cookies werden nur zum
+                Anmelden genutzt und danach gelöscht; die Sitzung bleibt im Browser-Profil auf dem Server. Der Kanal muss schon angelegt sein.</p>
+            </details>
+          </div>
+          <div class="row wrap tt-row">
+            <button id="yt-connect">Verbinden</button>
+            <button id="yt-logout" class="ghost hidden">Trennen</button>
+            <a id="yt-shot" class="btn ghost hidden" href="/api/youtube/web/screenshot" target="_blank" rel="noopener">Letzter Screenshot</a>
+          </div>
+          <label class="check"><input type="checkbox" id="yt-auto"> Jedes gepostete TikTok automatisch auch als Short hochladen</label>
+          <label class="check"><input type="checkbox" id="yt-privat"> Als „Privat“ hochladen – aus = öffentlich</label>
+          <label>Höchstens so viele Shorts pro Tag <small>(1–100)</small>
+            <input id="yt-max" type="number" min="1" max="100">
+          </label>
+          <ul id="yt-letzte" class="lehren"></ul>
+        </div>
+        <div class="card">
+          <h3 class="sec"><span class="ic">⚡</span>Groq-Untertitel <small>Whisper large-v3, gehostet, sehr schnell</small></h3>
+          <p id="gq-info" class="muted">Lädt …</p>
+          <label>API-Schlüssel (console.groq.com)
+            <input id="gq-key" type="password" autocomplete="off" spellcheck="false" placeholder="gsk_…">
+          </label>
+          <label>Sprache
+            <select id="gq-sprache">
+              <option value="multi">Automatisch</option>
+              <option value="de">Deutsch</option>
+              <option value="en">Englisch</option>
+            </select>
+          </label>
+          <div class="row wrap tt-row">
+            <button id="gq-save">Speichern &amp; testen</button>
+            <button id="gq-remove" class="ghost danger hidden">Entfernen</button>
+          </div>
+          <details class="howto">
+            <summary>So bekommst du den Schlüssel</summary>
+            <ol>
+              <li><b>console.groq.com</b> öffnen und ein (kostenloses) Konto anlegen.</li>
+              <li>Links <b>API Keys</b> → <b>Create API Key</b> → Schlüssel (<code>gsk_…</code>) kopieren und hier einfügen.</li>
+            </ol>
+            <p>Dann macht Groq die Untertitel und die Zensur – ohne PC und ohne Last auf dem Server, meist in 1–2 Sekunden je Clip.
+              Der Ton der Clips geht dafür an Groq. Groq wird zuerst gefragt; klappt es nicht (Limit, Fehler), kommt NVIDIA, dann der PC-Helfer,
+              sonst gibt es keine Untertitel. Der Schlüssel bleibt nur auf dem Server und wird hier nie wieder angezeigt.</p>
           </details>
         </div>
         <div class="card">
