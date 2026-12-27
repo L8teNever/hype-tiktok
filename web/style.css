@@ -253,3 +253,5 @@ button.tt-go { background: linear-gradient(135deg, var(--pink), #ff4f7b); box-sh
 .lehren li { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-top: 1px solid var(--line); }
 .lehren li span { flex: 1; color: var(--text); }
 .lehren li .btn { min-width: var(--tap); min-height: var(--tap); padding: 0; }
+.item .yt-auch { color: #ff6b6b; }
+.item .yt-auch a { color: inherit; text-decoration: underline; }

@@ -323,7 +323,10 @@ async fn upload(app: &App, video: &FsPath, titel: &str, text: &str, privat: bool
 pub fn status_json(app: &App) -> Value {
     let s = load(app);
     let letzte: Vec<&Post> = s.posts.iter().rev().take(5).collect();
+    let wartet: Vec<String> = auftraege(app).into_iter().map(|a| a.id).collect();
     json!({
+        // für die Liste „Gepostet“ im Verlauf: je Clip-ID, ob (und wo) es auch auf YouTube liegt
+        "posts": s.posts, "wartet": wartet,
         "connected": s.verbunden, "user": s.user, "auto": s.auto, "privat": s.privat, "max_day": s.max_day,
         "heute": heute(&s), "wartend": auftraege(app).len(), "fehler": s.fehler, "letzte": letzte,
         "pause": PAUSE_BIS.load(Ordering::Relaxed) > now_unix(), "screenshot": shot_file(app).exists(),

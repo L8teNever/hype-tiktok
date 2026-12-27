@@ -617,7 +617,12 @@ function renderYoutube(y) {
 }
 
 async function refreshYoutube() {
-  try { renderYoutube(await api("/youtube/web")); } catch { /* nächster Durchlauf */ }
+  try {
+    const y = await api("/youtube/web");
+    ytStand = { posts: y.posts || [], wartet: y.wartet || [] };
+    renderYoutube(y);
+    if (state.data) renderRecent();
+  } catch { /* nächster Durchlauf */ }
 }
 
 async function saveYoutube() {
@@ -822,12 +827,26 @@ function verdictCell(v, label, skipped) {
   return `<span class="v ${v.interessant ? "yes" : "no"}" title="${esc(v.grund)}">${v.interessant ? "✓" : "✗"}${cap}</span>`;
 }
 
+// „auch auf YouTube“ je geposteten Clip (Daten aus /api/youtube/web, IDs wie auf dem Server gesäubert)
+let ytStand = { posts: [], wartet: [] };
+function ytZeile(id) {
+  const key = String(id || "").replace(/[^A-Za-z0-9_-]/g, "");
+  const p = (ytStand.posts || []).find((x) => x.id === key);
+  if (p) {
+    const link = /^https:\/\/(youtu\.be|(www\.)?youtube\.com)\//.test(p.url || "")
+      ? ` · <a href="${esc(p.url)}" target="_blank" rel="noopener">ansehen</a>` : "";
+    return `<div class="reason yt-auch">▶ auch auf YouTube${p.privat ? " (privat)" : ""} · ${ago(p.at)}${link}</div>`;
+  }
+  if ((ytStand.wartet || []).includes(key)) return `<div class="reason yt-auch">▶ YouTube: wartet auf Upload</div>`;
+  return "";
+}
+
 function renderRecent() {
   const posted = state.data.posted || [];
   $("posted-box").classList.toggle("hidden", !posted.length);
   $("posted").innerHTML = posted.map((p) => `<div class="item posted">
       <div><b>${esc(p.title)}</b>
-        <div class="reason">${esc(p.channel)} · ${esc(TT_LABEL[p.status] || p.status)} · ${esc(p.detail)}</div></div>
+        <div class="reason">${esc(p.channel)} · ${esc(TT_LABEL[p.status] || p.status)} · ${esc(p.detail)}</div>${ytZeile(p.id)}</div>
       <span class="when">${ago(p.at)}</span>
     </div>`).join("");
   const list = state.data.recent || [];
