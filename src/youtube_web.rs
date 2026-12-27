@@ -7,7 +7,7 @@ use std::path::{Path as FsPath, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use axum::extract::State;
+use axum::extract::{Path, State};
 use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -35,6 +35,8 @@ static LAUF: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 static DATEI: std::sync::Mutex<()> = std::sync::Mutex::new(());
 static WECKER: tokio::sync::Notify = tokio::sync::Notify::const_new();
 static PAUSE_BIS: AtomicU64 = AtomicU64::new(0);
+/// Knopf „Zu YouTube“: Videos, die dafür gerade gerendert werden oder daran gescheitert sind – id → (status, detail)
+static HAND: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, (String, String)>>> = std::sync::LazyLock::new(Default::default);
 /// „Trennen“ bricht einen laufenden Upload ab (sonst hinge der Knopf bis zu 25 Min. an `LAUF`)
 static ABBRUCH: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
@@ -190,6 +192,9 @@ struct Auftrag {
     at: u64,
     #[serde(default)]
     versuche: u32,
+    /// vom Knopf „Zu YouTube“: wird auch hochgeladen, wenn „automatisch“ aus ist
+    #[serde(default)]
+    hand: bool,
 }
 
 /// Titel (≤ 100 Zeichen, ohne spitze Klammern) und Beschreibung mit Hashtags
@@ -215,6 +220,12 @@ fn auftraege(app: &App) -> Vec<Auftrag> {
     v
 }
 
+/// Idee/Beschreibung von Sonnet zum Treffer (leer, wenn es ihn nicht mehr gibt)
+fn idee(app: &App, clip_id: &str) -> String {
+    let st = app.state.lock().unwrap();
+    st.hits.iter().find(|h| h.clip.id == clip_id).and_then(|h| h.stage2.as_ref()).map(|v| v.tiktok_idee.clone()).unwrap_or_default()
+}
+
 fn weg(app: &App, id: &str) {
     let d = queue_dir(app);
     let _ = std::fs::remove_file(d.join(format!("{id}.mp4")));
@@ -232,16 +243,12 @@ pub async fn einreihen(app: &App, clip: &crate::twitch::Clip, video: &FsPath) {
         tracing::warn!("YouTube: Schlange voll, {id} wird ausgelassen");
         return;
     }
-    let idee = {
-        let st = app.state.lock().unwrap();
-        st.hits.iter().find(|h| h.clip.id == clip.id).and_then(|h| h.stage2.as_ref()).map(|v| v.tiktok_idee.clone()).unwrap_or_default()
-    };
-    let (titel, text) = texte(clip, &idee);
+    let (titel, text) = texte(clip, &idee(app, &clip.id));
     let d = queue_dir(app);
     let res = async {
         tokio::fs::create_dir_all(&d).await?;
         tokio::fs::copy(video, d.join(format!("{id}.mp4"))).await?;
-        let a = Auftrag { id: id.clone(), titel, text, at: now_unix(), versuche: 0 };
+        let a = Auftrag { id: id.clone(), titel, text, at: now_unix(), versuche: 0, hand: false };
         tokio::fs::write(d.join(format!("{id}.json")), serde_json::to_string(&a)?).await?;
         anyhow::Ok(())
     }
@@ -257,6 +264,13 @@ pub async fn einreihen(app: &App, clip: &crate::twitch::Clip, video: &FsPath) {
 
 /// Ein eigener Worker: lädt die vorgemerkten Videos nacheinander hoch
 pub async fn run_worker(app: App) {
+    // Reste eines abgebrochenen Renderns für den Knopf (Neustart mittendrin)
+    for e in std::fs::read_dir(queue_dir(&app)).into_iter().flatten().flatten() {
+        let n = e.file_name().to_string_lossy().into_owned();
+        if n.ends_with(".src.mp4") || n.ends_with(".neu.mp4") {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
     loop {
         let _ = tokio::time::timeout(Duration::from_secs(60), WECKER.notified()).await;
         let now = now_unix();
@@ -270,8 +284,12 @@ pub async fn run_worker(app: App) {
         });
         for mut a in liste {
             let s = load(&app);
-            if !s.verbunden || !s.auto || heute(&s) >= s.max_day.clamp(1, MAX_PER_DAY) as usize || PAUSE_BIS.load(Ordering::Relaxed) > now_unix() {
+            if !s.verbunden || heute(&s) >= s.max_day.clamp(1, MAX_PER_DAY) as usize || PAUSE_BIS.load(Ordering::Relaxed) > now_unix() {
                 break;
+            }
+            // „automatisch“ aus → nur, was per Knopf kam
+            if !s.auto && !a.hand {
+                continue;
             }
             let d = queue_dir(&app);
             let video = d.join(format!("{}.mp4", a.id));
@@ -363,6 +381,8 @@ pub fn status_json(app: &App) -> Value {
     json!({
         // für die Liste „Gepostet“ im Verlauf: je Clip-ID, ob (und wo) es auch auf YouTube liegt
         "posts": s.posts, "wartet": wartet,
+        // Knopf „Zu YouTube“: was dafür gerade gerendert wird bzw. daran scheiterte
+        "hand": HAND.lock().unwrap().iter().map(|(k, (st, d))| (k.clone(), json!({"status": st, "detail": d}))).collect::<serde_json::Map<String, Value>>(),
         "connected": s.verbunden, "user": s.user, "auto": s.auto, "privat": s.privat, "max_day": s.max_day,
         "heute": heute(&s), "wartend": auftraege(app).len(), "fehler": s.fehler, "letzte": letzte,
         "pause": PAUSE_BIS.load(Ordering::Relaxed) > now_unix(), "screenshot": shot_file(app).exists(),
@@ -427,6 +447,91 @@ pub async fn logout(State(app): State<App>) -> Json<Value> {
     let _ = tokio::fs::remove_dir_all(profile_dir(&app)).await;
     let _ = tokio::fs::remove_dir_all(queue_dir(&app)).await;
     Json(status_json(&app))
+}
+
+/// POST /api/hits/{id}/youtube – Knopf „Zu YouTube“: Treffer rendern (oder die fertige Video-Vorschau nehmen) und
+/// in die Schlange legen, unabhängig von TikTok und von „automatisch“. Tageslimit und Sichtbarkeit gelten wie sonst.
+pub async fn hit(State(app): State<App>, Path(id): Path<String>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let err = |c: StatusCode, m: &str| (c, Json(json!({"error": m})));
+    let sid = sicher(&id);
+    let clip = {
+        let st = app.state.lock().unwrap();
+        st.hits.iter().find(|h| h.clip.id == id).map(|h| h.clip.clone())
+    };
+    let Some(clip) = clip.filter(|_| !sid.is_empty() && sid == id) else {
+        return Err(err(StatusCode::NOT_FOUND, "Treffer unbekannt"));
+    };
+    let s = load(&app);
+    if !s.verbunden {
+        return Err(err(StatusCode::BAD_REQUEST, "YouTube ist nicht verbunden (Einstellungen → YouTube Shorts)."));
+    }
+    if s.posts.iter().any(|p| p.id == sid) {
+        return Err(err(StatusCode::CONFLICT, "Dieser Clip ist schon auf YouTube."));
+    }
+    let liste = auftraege(&app);
+    if liste.iter().any(|a| a.id == sid) {
+        return Ok(Json(status_json(&app)));
+    }
+    if liste.len() >= MAX_SCHLANGE {
+        return Err(err(StatusCode::BAD_REQUEST, "Die YouTube-Schlange ist voll."));
+    }
+    {
+        let mut h = HAND.lock().unwrap();
+        if h.get(&sid).is_some_and(|(st, _)| st != "fehler") {
+            drop(h);
+            return Ok(Json(status_json(&app)));
+        }
+        h.insert(sid.clone(), ("rendert".into(), "wartet auf einen freien Platz".into()));
+    }
+    let app2 = app.clone();
+    tokio::spawn(async move {
+        match hand_video(&app2, &clip, &sid).await {
+            Ok(()) => {
+                HAND.lock().unwrap().remove(&sid);
+                WECKER.notify_one();
+            }
+            Err(e) => {
+                tracing::warn!("YouTube: {sid} nicht vorbereitet: {e:#}");
+                let d = queue_dir(&app2);
+                for n in ["src.mp4", "neu.mp4"] {
+                    let _ = std::fs::remove_file(d.join(format!("{sid}.{n}")));
+                }
+                weg(&app2, &sid);
+                let msg: String = format!("{e:#}").chars().take(300).collect();
+                HAND.lock().unwrap().insert(sid, ("fehler".into(), msg));
+            }
+        }
+    });
+    Ok(Json(status_json(&app)))
+}
+
+/// Video für den Knopf bereitstellen: fertige Video-Vorschau kopieren, sonst wie beim Upload rendern
+async fn hand_video(app: &App, clip: &crate::twitch::Clip, sid: &str) -> anyhow::Result<()> {
+    let d = queue_dir(app);
+    tokio::fs::create_dir_all(&d).await?;
+    let neu = d.join(format!("{sid}.neu.mp4"));
+    let fertig = crate::bild::video_file(app, sid);
+    if fertig.is_file() {
+        tokio::fs::copy(&fertig, &neu).await?;
+    } else {
+        // gleicher Platz wie die Video-Vorschau: nie zwei solche Renderings gleichzeitig (Server-CPU)
+        let _slot = crate::bild::VIDEO_SLOT.acquire().await?;
+        let src = d.join(format!("{sid}.src.mp4"));
+        let melden = |_: &str, detail: &str| {
+            if let Some(j) = HAND.lock().unwrap().get_mut(sid) {
+                j.1 = detail.chars().take(200).collect();
+            }
+        };
+        let res = crate::tiktok::fetch_and_render(app, clip, &src, &neu, &melden).await;
+        let _ = tokio::fs::remove_file(&src).await;
+        res?;
+    }
+    anyhow::ensure!(load(app).verbunden, "YouTube wurde inzwischen getrennt");
+    let (titel, text) = texte(clip, &idee(app, &clip.id));
+    tokio::fs::rename(&neu, d.join(format!("{sid}.mp4"))).await?;
+    let a = Auftrag { id: sid.to_string(), titel, text, at: now_unix(), versuche: 0, hand: true };
+    tokio::fs::write(d.join(format!("{sid}.json")), serde_json::to_string(&a)?).await?;
+    Ok(())
 }
 
 #[derive(Deserialize)]

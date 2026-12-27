@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # End-to-End-Test YouTube-Browser-Modus: wie e2e-web.sh, danach muss dasselbe Video als Short bei stub-ytstudio landen.
-# YT_PRIVAT=1 → als „Privat“. Erwartet am Ende „E2E YOUTUBE OK“.
+# YT_PRIVAT=1 → als „Privat“. YT_KNOPF=1 → Knopf „Zu YouTube“ am Treffer („automatisch“ aus, nichts geht zu TikTok). Erwartet am Ende „E2E YOUTUBE OK“.
 # Voraussetzung: cargo build, node + playwright in /opt/tiktok-web, ffmpeg.
 set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -35,7 +35,7 @@ J='content-type: application/json'
 echo "--- YT Login ohne Sitzung"; curl -s -XPOST $Y/login -H "$J" -d '{"cookie":"[{\"name\":\"PREF\",\"value\":\"GEHEIM123geheim\",\"domain\":\".youtube.com\"}]"}'; echo
 echo "--- YT Login falsch"; curl -s -XPOST $Y/login -H "$J" -d '{"cookie":"SID=falschfalschfalsch; HSID=x"}'; echo
 echo "--- YT Login gut (cookies.txt)"; curl -s -XPOST $Y/login -H "$J" -d '{"cookie":".youtube.com\tTRUE\t/\tTRUE\t0\tSID\tgut\n.youtube.com\tTRUE\t/\tTRUE\t0\tHSID\tGEHEIM123geheim"}'; echo
-echo "--- YT Einstellungen"; curl -s -XPOST $Y/settings -H "$J" -d "{\"privat\":$PRIV,\"max_day\":999}"; echo
+echo "--- YT Einstellungen"; curl -s -XPOST $Y/settings -H "$J" -d "{\"privat\":$PRIV,\"max_day\":999,\"auto\":$([ "${YT_KNOPF:-}" = 1 ] && echo false || echo true)}"; echo
 echo "--- Login falsch";  curl -s -XPOST $A/tiktok/web/login -H 'content-type: application/json' -d '{"cookie":"falschfalschfalsch"}'; echo
 echo "--- Login kaputtes JSON"; curl -s -XPOST $A/tiktok/web/login -H 'content-type: application/json' -d '{"cookie":"[{\"name\":\"sessionid\",\"value\":\"GEHEIM123geheim\""}'; echo
 echo "--- Login gut";     curl -s -XPOST $A/tiktok/web/login -H 'content-type: application/json' -d '{"cookie":"sessionid=gut; x=y"}'; echo
@@ -56,8 +56,14 @@ json.dump(s, open(p, "w"))
 EOF
 "$ROOT/target/debug/hype-tiktok" >> "$T/server.log" 2>&1 & BP=$!
 sleep 2
-echo "--- Upload anstoßen"; curl -s -XPOST $A/hits/c1/tiktok; echo
+if [ "${YT_KNOPF:-}" = 1 ]; then
+  echo "--- Knopf Zu YouTube"; curl -s -XPOST $A/hits/c1/youtube | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("hand"), d.get("wartet"), d.get("error"))'
+  echo "--- unbekannter Treffer: $(curl -s -o /dev/null -w '%{http_code}' -XPOST $A/hits/gibtsnicht/youtube)"
+else
+  echo "--- Upload anstoßen"; curl -s -XPOST $A/hits/c1/tiktok; echo
+fi
 for i in $(seq 1 60); do
+  [ "${YT_KNOPF:-}" = 1 ] && { st="(nur YouTube)"; break; }
   st=$(curl -s $A/state | python3 -c 'import json,sys; d=json.load(sys.stdin); h=((d["hits"] or [{}])[0].get("tiktok") or ((d.get("posted") or [{}])[0])); print(h.get("status",""), "|", h.get("detail",""))')
   case "$st" in gepostet*|fehler*) break;; esac; sleep 2
 done
@@ -76,6 +82,14 @@ print(int(bool(p) and p["sicht"]==("PRIVATE" if os.environ["PRIV"]=="true" else 
 ST=$(curl -s $Y | PRIV=$PRIV python3 -c 'import json,os,sys
 d=json.load(sys.stdin); l=d["letzte"]
 print(int(d["connected"] and d["heute"]==1 and d["wartend"]==0 and d["max_day"]==100 and not d["fehler"] and len(l)==1 and l[0]["url"]=="https://youtu.be/stub12345" and l[0]["privat"]==(os.environ["PRIV"]=="true")))')
+if [ "${YT_KNOPF:-}" = 1 ]; then
+  # nichts ging zu TikTok, der Treffer bleibt stehen, ein zweiter Klick wird abgelehnt
+  TT=$(curl -s 127.0.0.1:9911/log | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')
+  NOCHMAL=$(curl -s -o /dev/null -w '%{http_code}' -XPOST $A/hits/c1/youtube)
+  DA=$(curl -s $A/state | python3 -c 'import json,sys; d=json.load(sys.stdin); print(int(any(h["clip"]["id"]=="c1" and not h.get("tiktok") for h in d["hits"])))')
+  echo "--- Knopf: TikTok-Uploads $TT, zweiter Klick $NOCHMAL, Treffer noch da $DA"
+  [ "$TT" = 0 ] && [ "$NOCHMAL" = 409 ] && [ "$DA" = 1 ] || OK=0
+fi
 echo "--- YT Reste:"; ls "$T/data/work/youtube" 2>/dev/null | tr '\n' ' '; ls "$T/data" | grep -c "youtube-web-cookie"
 echo "--- YT Logout"; curl -s -XPOST $Y/logout | head -c 120; echo
 echo "--- Screenshot:"; curl -s -o /dev/null -w '%{http_code} %{content_type} %{size_download}\n' $A/tiktok/web/screenshot

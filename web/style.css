@@ -145,9 +145,10 @@ main { max-width: 1240px; margin: 0 auto; padding: 14px 12px calc(var(--nav-h) +
 .hit .tt { background: rgba(254,44,85,.08); border: 1px solid rgba(254,44,85,.25); }
 .hit .tt.fehler { background: rgba(255,90,90,.1); border-color: rgba(255,90,90,.35); }
 .hit .tt.im_postfach, .hit .tt.hochgeladen, .hit .tt.gepostet, .hit .tt.gepostet_privat { background: rgba(34,197,94,.08); border-color: rgba(34,197,94,.3); }
-.hit .foot { margin-top: auto; padding-top: 4px; display: flex; gap: 8px; }
-.hit .foot > button:not(.icon) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; padding: 0 12px; }
+.hit .foot { margin-top: auto; padding-top: 4px; display: flex; flex-wrap: wrap; gap: 8px; }
+.hit .foot > button:not(.icon) { flex: 1 1 110px; min-width: 0; overflow: hidden; text-overflow: ellipsis; padding: 0 12px; }
 button.tt-go { background: linear-gradient(135deg, var(--pink), #ff4f7b); box-shadow: 0 4px 14px rgba(254,44,85,.25); }
+button.yt-go { background: linear-gradient(135deg, #e62117, #ff5a4f); box-shadow: 0 4px 14px rgba(230,33,23,.25); }
 
 .empty { text-align: center; color: var(--muted); padding: 56px 20px; max-width: 420px; margin: 0 auto; }
 .empty-icon { display: block; font-size: 40px; margin-bottom: 10px; }

@@ -106,6 +106,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/poll", post(pipeline::poll_now))
         .route("/hits/{id}", delete(pipeline::delete_hit))
         .route("/hits/{id}/tiktok", post(tiktok::queue_hit))
+        .route("/hits/{id}/youtube", post(youtube_web::hit))
         .route("/lehren/{nr}", delete(abnahme::lehre_loeschen))
         .route("/hits/{id}/preview", get(bild::preview))
         .route("/hits/{id}/preview/video", get(bild::video_get).post(bild::video_start))

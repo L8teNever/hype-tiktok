@@ -192,7 +192,7 @@ function renderHits() {
   $("hit-count").textContent = hits.length ? String(hits.length) : "";
   $("hits-empty").classList.toggle("hidden", hits.length > 0);
   const tt = state.data.tiktok || {};
-  const key = hits.map((h) => h.clip.id + ":" + (h.auch || 0) + ":" + (h.tiktok ? h.tiktok.status + h.tiktok.detail : "")).join(",") + (tt.connected ? "+" : "-");
+  const key = hits.map((h) => h.clip.id + ":" + (h.auch || 0) + ":" + (h.tiktok ? h.tiktok.status + h.tiktok.detail : "") + ":" + ytKey(h.clip.id)).join(",") + (tt.connected ? "+" : "-") + (ytStand.connected ? "y" : "");
   if ($("hits").dataset.key === key) return; // nichts Neues → nicht neu zeichnen (Bilder flackern sonst)
   $("hits").dataset.key = key;
   $("hits").innerHTML = hits.map((h) => {
@@ -214,9 +214,9 @@ function renderHits() {
         ${cutLine(v2.schnitt)}${kurzLine(v2.kuerzen, v2.schnitt, c.duration)}${duoLine(v2.partner)}
         ${bildLine(v2.bild)}
         ${v1.grund ? `<div class="pre"><span>Vorfilter</span> ${esc(v1.grund)}</div>` : ""}
-        ${ttLine(h)}
+        ${ttLine(h)}${ytHit(c.id).zeile}
         <div class="foot">
-          ${ttButton(h)}
+          ${ttButton(h)}${ytHit(c.id).knopf}
           <button class="ghost" data-pv="${esc(c.id)}">📱 Vorschau</button>
           <button class="ghost danger icon" data-del="${esc(c.id)}" title="Entfernen" aria-label="Entfernen">🗑</button>
         </div>
@@ -418,9 +418,15 @@ function ttButton(h) {
 }
 
 $("hits").onclick = async (e) => {
-  const btn = e.target.closest("[data-pv],[data-tt],[data-del]");
+  const btn = e.target.closest("[data-pv],[data-tt],[data-yt],[data-del]");
   if (!btn) return;
   const d = btn.dataset;
+  if (d.yt) {
+    btn.disabled = true;
+    try { await api(`/hits/${encodeURIComponent(d.yt)}/youtube`, { method: "POST" }); }
+    catch (err) { alert(err.message); }
+    return refreshYoutube();
+  }
   if (d.pv) return go("#/vorschau/" + encodeURIComponent(d.pv));
   if (d.tt) {
     btn.disabled = true;
@@ -620,9 +626,9 @@ function renderYoutube(y) {
 async function refreshYoutube() {
   try {
     const y = await api("/youtube/web");
-    ytStand = { posts: y.posts || [], wartet: y.wartet || [] };
+    ytStand = { posts: y.posts || [], wartet: y.wartet || [], hand: y.hand || {}, connected: !!y.connected, privat: !!y.privat };
     renderYoutube(y);
-    if (state.data) renderRecent();
+    if (state.data) { renderRecent(); renderHits(); }
   } catch { /* nächster Durchlauf */ }
 }
 
@@ -831,8 +837,34 @@ function verdictCell(v, label, skipped) {
   return `<span class="v ${v.interessant ? "yes" : "no"}" title="${esc(v.grund)}">${v.interessant ? "✓" : "✗"}${cap}</span>`;
 }
 
+// Knopf „Zu YouTube“ am Treffer (unabhängig von TikTok) samt Zeile, wie weit es ist
+function ytLage(id) {
+  const sid = String(id).replace(/[^A-Za-z0-9_-]/g, "");
+  const post = ytStand.posts.find((p) => p.id === sid);
+  if (post) return { art: "fertig", post };
+  if (ytStand.wartet.includes(sid)) return { art: "wartet" };
+  const h = (ytStand.hand || {})[sid];
+  if (h) return { art: h.status === "fehler" ? "fehler" : "rendert", detail: h.detail || "" };
+  return { art: "" };
+}
+const ytKey = (id) => { const l = ytLage(id); return l.art + (l.detail || ""); };
+function ytHit(id) {
+  const l = ytLage(id);
+  const knopf = (text, titel) => `<button class="yt-go" data-yt="${esc(id)}" title="${esc(titel)}">${text}</button>`;
+  const sicht = ytStand.privat ? "privat" : "öffentlich";
+  if (l.art === "fertig") {
+    const link = /^https:\/\/(youtu\.be|(www\.)?youtube\.com)\//.test(l.post.url || "") ? ` · <a href="${esc(l.post.url)}" target="_blank" rel="noopener">ansehen</a>` : "";
+    return { zeile: `<div class="tt gepostet"><b>YouTube: hochgeladen${l.post.privat ? " (privat)" : ""}</b>${link}</div>`, knopf: "" };
+  }
+  if (l.art === "wartet") return { zeile: `<div class="tt wartet"><b>YouTube: wartet auf Upload</b></div>`, knopf: "" };
+  if (l.art === "rendert") return { zeile: `<div class="tt schneidet"><b>YouTube: wird vorbereitet</b> ${esc(l.detail)}</div>`, knopf: "" };
+  if (!ytStand.connected) return { zeile: "", knopf: "" };
+  if (l.art === "fehler") return { zeile: `<div class="tt fehler"><b>YouTube: Fehler</b> ${esc(l.detail)}</div>`, knopf: knopf("↻ YouTube nochmal", "Nochmal als Short hochladen") };
+  return { zeile: "", knopf: knopf("▶ Zu YouTube", `Als Short auf YouTube hochladen (${sicht}), ohne TikTok`) };
+}
+
 // „auch auf YouTube“ je geposteten Clip (Daten aus /api/youtube/web, IDs wie auf dem Server gesäubert)
-let ytStand = { posts: [], wartet: [] };
+let ytStand = { posts: [], wartet: [], hand: {}, connected: false, privat: false };
 function ytZeile(id) {
   const key = String(id || "").replace(/[^A-Za-z0-9_-]/g, "");
   const p = (ytStand.posts || []).find((x) => x.id === key);

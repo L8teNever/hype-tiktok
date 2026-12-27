@@ -933,11 +933,11 @@ mod tests {
 /// So viele fertige Vorschau-Videos bleiben liegen (ältere werden gelöscht)
 const MAX_VIDEOS: usize = 4;
 /// immer nur ein Video gleichzeitig rendern (Server-CPU)
-static VIDEO_SLOT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+pub static VIDEO_SLOT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 /// laufende/fehlgeschlagene Video-Vorschauen: id → (status, detail)
 static VIDEO_JOBS: LazyLock<Mutex<HashMap<String, (String, String)>>> = LazyLock::new(Default::default);
 
-fn video_file(app: &App, sid: &str) -> PathBuf {
+pub fn video_file(app: &App, sid: &str) -> PathBuf {
     preview_dir(app).join(format!("{sid}.mp4"))
 }
 

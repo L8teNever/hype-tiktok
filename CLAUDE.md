@@ -185,7 +185,7 @@
   TikTok wartet nie darauf. Zustand und Einstellungen (auto/privat/max_day 1–100, Posts 7 Tage, letzter Fehler) in `/data/youtube-web.json`
   (0600), nicht in `state.json`; API `/api/youtube/web*`. `GET /api/youtube/web` liefert auch `posts`/`wartet` je Clip-ID →
   Verlauf „Auf TikTok“ zeigt je Eintrag „auch auf YouTube“ mit Link bzw. „wartet“ (`ytZeile` in app.js). Max. 2 Versuche je Video, Schlange max. 20, älter als 24 h → weg,
-  „Tageslimit“ von YouTube → 6 h Pause, Sitzung weg → getrennt (Videos bleiben liegen). „Trennen“ bricht einen laufenden Upload ab (`ABBRUCH`, Skript läuft in eigener Prozessgruppe, `Gruppe` beendet sie). Regeln wie bei TikTok: Cookies nie loggen/zurückgeben,
+  „Tageslimit“ von YouTube → 6 h Pause, Sitzung weg → getrennt (Videos bleiben liegen). Knopf „▶ Zu YouTube“ am Treffer (`POST /api/hits/{id}/youtube`, `ytHit` in app.js): ohne TikTok – nimmt die fertige Video-Vorschau oder rendert über `fetch_and_render` (teilt sich `bild::VIDEO_SLOT`), legt den Auftrag mit `hand: true` in die Schlange (läuft auch bei „automatisch“ aus; Tageslimit/Sichtbarkeit wie sonst), Stand in `hand{id: {status, detail}}`; der Treffer bleibt stehen. Test: `YT_KNOPF=1 scripts/test/e2e-youtube.sh`. „Trennen“ bricht einen laufenden Upload ab (`ABBRUCH`, Skript läuft in eigener Prozessgruppe, `Gruppe` beendet sie). Regeln wie bei TikTok: Cookies nie loggen/zurückgeben,
   bei „privat“ abbrechen statt öffentlich, Erfolg nur bei eindeutigem Signal. Die Selektoren fürs echte Studio sind ungeprüft
   (nur gegen `scripts/test/stub-ytstudio.mjs` getestet). Test: `[YT_PRIVAT=1] scripts/test/e2e-youtube.sh`.
 - Texte und Kommentare auf Deutsch.
