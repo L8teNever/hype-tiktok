@@ -3,6 +3,7 @@
 # HELFER=1: PC-Helfer (helfer/, vorher dort cargo build) rechnet Whisper und Video; HELFER=weg: Helfer stirbt vorher → Server rendert selbst, aber ohne Untertitel/Piep (die gibt es nur über den Helfer).
 # Grundlage wie e2e-bild: Twitch-Stub → Fake-Claude (Haiku/Sonnet, Sonnet antwortet mit "bild" im Modellformat)
 # → Standbild → Vorschau-JPEG → Upload im Browser-Modus gegen stub-studio (Nur ich).
+# SPOILER=1: Sonnet meldet "spoiler" → assets/intro-spoiler.mp4 steht vor dem Clip (Bild /tmp/e2e-spoiler.jpg).
 # WECHSEL=1: 10-s-Clip, Sonnet plant „erst nur Cam, ab 6 s geteilt“ → gekürzt auf 1,5–10 s, Bilder bei 1,2/4/4,8/6,5 s (/tmp/e2e-ut-*-4.0s.jpg …).
 # NVIDIA=gut|ohne_zeiten|limit: Untertitel über den Riva-Nachbau (scripts/test/stub-riva.py, braucht pip nvidia-riva-client);
 #   gut → piept auch ohne Helfer, ohne_zeiten/limit → Rückfall PC-Helfer (mit HELFER=1). Schlüssel darf nirgends auftauchen.
@@ -35,7 +36,7 @@ else:
     r = {"interessant": True, "score": 9, "grund": "Sturz im Spiel", "tiktok_idee": "Er fällt. Schon wieder 💀 #xqc",
          "nacktheit": False, "mehr_sehen": False,
          "bild": {"layout": "geteilt", "x": 60, "y": 50, "zoom": 1, "cam": {"x": 0, "y": 0, "b": 22, "h": 30},
-                  "text": "Er fällt 🔥 schon wieder #fyp", "plan": "Facecam oben, Sturz darunter", "untertitel_im_bild": __UT__, "hook": "Wie bekommt man so {Angst}? 💀"}}
+                  "text": "Er fällt 🔥 schon wieder #fyp", "plan": "Facecam oben, Sturz darunter", "untertitel_im_bild": __UT__, "spoiler": __SPOILER__, "hook": "Wie bekommt man so {Angst}? 💀"}}
     if __WECHSEL__:
         r["bild"]["layout"] = "cam"
         r["bild"]["wechsel"] = [{"ab_s": 6, "layout": "geteilt", "x": 60}, {"ab_s": "kaputt", "layout": "ganz"}]
@@ -60,6 +61,9 @@ class H(BaseHTTPRequestHandler):
                              "view_count": 3, "created_at": now, "thumbnail_url": "", "duration": __DAUER__}], "pagination": {}})
 HTTPServer(("127.0.0.1", 9922), H).serve_forever()
 EOF
+sed -i "s/__SPOILER__/$([ "${SPOILER:-0}" = 1 ] && echo True || echo False)/" "$T/claude"
+# Spoiler-Warnung liegt immer bereit – davor kommt sie nur, wenn Sonnet "spoiler": true meldet (SPOILER=1)
+export SPOILER_FILE="$(cd "$(dirname "$0")/../.." && pwd)/assets/intro-spoiler.mp4"
 sed -i "s/__WECHSEL__/$([ "${WECHSEL:-0}" = 1 ] && echo True || echo False)/" "$T/claude"
 sed -i "s/__DAUER__/$([ "${WECHSEL:-0}" = 1 ] && echo 10.0 || echo 4.0)/" "$T/twitch.py"
 sed -i "s/__UT__/$([ "${UT:-0}" = 1 ] && echo True || echo False)/" "$T/claude"
@@ -131,6 +135,11 @@ curl -s -XPOST $A/hits/BildClip1/preview/video >/dev/null
 for i in $(seq 1 200); do vs=$(curl -s $A/hits/BildClip1/preview/video); case "$vs" in *fertig*|*fehler*) break;; esac; sleep 1; done
 echo "$vs"
 V=$(ls "$T"/data/work/vorschau/*.mp4 | head -1); cp "$V" /tmp/e2e-ut-$UT.mp4
+# mit Spoiler-Warnung: die alten Prüfungen (Bild/Ton zu festen Zeiten) laufen auf dem Teil dahinter, GANZ bleibt das ganze Video
+GANZ="$V"
+if [ "${SPOILER:-0}" = 1 ]; then
+  ffmpeg -loglevel error -y -ss 2.7 -i "$GANZ" -c:v libx264 -c:a aac "$T/ohne-warnung.mp4"; V="$T/ohne-warnung.mp4"
+fi
 ffmpeg -loglevel error -y -ss 1.2 -i "$V" -frames:v 1 /tmp/e2e-ut-$UT.jpg
 if [ "${WECHSEL:-0}" = 1 ]; then
   # gekürzt auf 1,5–10 s: Hauptteil 8,5 s, Wechsel bei 4,5 s, schwarz (Ausschnitt) ab 5 s
@@ -188,6 +197,15 @@ if [ "$GROQ" != 0 ]; then
   esac
   for f in "$T/server.log" "$T/helfer.log"; do [ -e "$f" ] && grep -q "$GQKEY" "$f" && { echo "Schlüssel im Log $f"; fail=1; }; done
   for u in state groq nvidia settings; do curl -s $A/$u | grep -q "$GQKEY" && { echo "Schlüssel in /api/$u"; fail=1; }; done
+fi
+if [ "${WECHSEL:-0}" != 1 ]; then
+  # SPOILER=1: 2,7 s Warnung vor dem 4-s-Clip (Hook/Untertitel zählen weiter ab Clip-Beginn), sonst nur der Clip
+  SOLL=$([ "${SPOILER:-0}" = 1 ] && echo 6.7 || echo 4.0)
+  ffprobe -v error -show_entries format=duration -of csv=p=0 "$GANZ" | python3 -c "import sys; d=float(sys.stdin.read()); print('Videolänge:', d, 'soll', $SOLL); assert abs(d-$SOLL)<0.4" || { echo "Länge passt nicht zur Spoiler-Warnung"; fail=1; }
+  if [ "${SPOILER:-0}" = 1 ]; then
+    ffmpeg -loglevel error -y -i "$GANZ" -vf "select='eq(n,40)+eq(n,130)',scale=270:-1,tile=2x1" -frames:v 1 /tmp/e2e-spoiler.jpg
+    curl -s $A/state | python3 -c 'import json,sys; assert json.load(sys.stdin)["hits"][0]["stage2"]["bild"]["spoiler"] is True' || { echo "spoiler nicht am Treffer"; fail=1; }
+  fi
 fi
 kill $BP $SP $TP ${HP:-} ${RP:-} ${GP:-} 2>/dev/null
 [ $fail = 0 ] && echo "E2E OK" || { echo "E2E FEHLER"; tail -20 "$T/server.log"; }

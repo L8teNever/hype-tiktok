@@ -580,7 +580,7 @@ fn bild_von(app: &App, clip_id: &str, q: &Quelle) -> crate::bild::Bild {
     let b = st.hits.iter().find(|h| h.clip.id == clip_id).and_then(|h| h.stage2.as_ref()).and_then(|v| v.bild.clone()).unwrap_or_default();
     if q.duo.is_some() {
         // Quelle ist schon 1080×1920 (zwei Sichten übereinander) → nur einpassen, Sonnets/Opus' Layout gilt dafür nicht
-        return crate::bild::Bild { hook: b.hook, untertitel_im_bild: b.untertitel_im_bild, ..Default::default() };
+        return crate::bild::Bild { hook: b.hook, untertitel_im_bild: b.untertitel_im_bild, spoiler: b.spoiler, ..Default::default() };
     }
     if q.zeiten_ok { b } else { b.bei(0.0) }
 }
@@ -707,6 +707,8 @@ async fn endkontrolle(
         if neu.hook.is_empty() {
             neu.hook = bild.hook.clone();
         }
+        // Opus sieht nur Bilder: ob Spoiler, entscheidet weiter Sonnet
+        neu.spoiler = bild.spoiler;
         if neu.plan.is_empty() {
             neu.plan = format!("von der Endkontrolle geändert: {}", u.grund.chars().take(200).collect::<String>());
         }
@@ -847,14 +849,20 @@ async fn render_mit(
     ass: Option<&FsPath>,
 ) -> anyhow::Result<()> {
     let outro = outro(app).await;
+    let intro = intro(app, bild).await;
     let src_ton = crate::video::has_audio(src).await;
     let outro_ton = match &outro {
         Some((d, _)) => crate::video::has_audio(FsPath::new(d)).await,
         None => false,
     };
+    let intro_ton = match &intro {
+        Some((d, _)) => crate::video::has_audio(FsPath::new(d)).await,
+        None => false,
+    };
     let font = crate::bild::font();
-    // PC-Helfer (falls da): gleiche Argumente, nur mit festen relativen Namen in seinem Arbeitsordner
-    if crate::helfer::online(app) {
+    // PC-Helfer (falls da): gleiche Argumente, nur mit festen relativen Namen in seinem Arbeitsordner.
+    // Mit Spoiler-Warnung rendert der Server selbst (der Helfer kennt nur src/outro, seine Positivliste lehnt mehr ab).
+    if intro.is_none() && crate::helfer::online(app) {
         let mut dateien = vec![("src.mp4".to_string(), src.to_path_buf())];
         if let Some(p) = ass {
             dateien.push(("ut.ass".into(), p.to_path_buf()));
@@ -871,6 +879,7 @@ async fn render_mit(
             src: "src.mp4",
             src_ton,
             outro: outro.as_ref().map(|(_, l)| ("outro.mp4", *l, outro_ton)),
+            intro: None,
             out: "out.mp4",
         };
         if crate::helfer::ausfuehren(app, crate::helfer::Art::Render, true, dateien, r.args(), "out.mp4", out, 45, 900).await {
@@ -883,6 +892,7 @@ async fn render_mit(
         src: &src.to_string_lossy(),
         src_ton,
         outro: outro.as_ref().map(|(d, l)| (d.as_str(), *l, outro_ton)),
+        intro: intro.as_ref().map(|(d, l)| (d.as_str(), *l, intro_ton)),
         out: &out.to_string_lossy(),
     };
     let mut cmd = tokio::process::Command::new(&app.cfg.ffmpeg_bin);
@@ -899,6 +909,8 @@ struct Render<'a> {
     src_ton: bool,
     /// (Datei, Länge, hat Ton)
     outro: Option<(&'a str, f64, bool)>,
+    /// Spoiler-Warnung davor (Datei, Länge, hat Ton)
+    intro: Option<(&'a str, f64, bool)>,
     out: &'a str,
 }
 
@@ -913,8 +925,9 @@ impl Render<'_> {
         }
         let mut a: Vec<String> = ["-hide_banner", "-loglevel", "error", "-y"].map(String::from).to_vec();
         let (v, au);
-        if let Some((datei, laenge, outro_hat_ton)) = self.outro {
-            // Outro hinten dran: beide Teile auf dasselbe Format bringen, dann aneinanderhängen (nur feste Werte, keine fremden Texte)
+        if self.outro.is_some() || self.intro.is_some() {
+            // Spoiler-Warnung davor / Outro dahinter: alle Teile auf dasselbe Format bringen, dann aneinanderhängen
+            // (nur feste Werte, keine fremden Texte)
             let haupt_ton = if ton.is_some() {
                 "[a]".to_string()
             } else if self.src_ton {
@@ -924,19 +937,36 @@ impl Render<'_> {
                 graph = format!("{graph};anullsrc=r=44100:cl=stereo,atrim=duration=0.1[stille]");
                 "[stille]".to_string()
             };
-            let outro_ton = if outro_hat_ton {
-                "[1:a]".to_string()
-            } else {
-                graph = format!("{graph};anullsrc=r=44100:cl=stereo,atrim=duration=0.1[ostille]");
-                "[ostille]".to_string()
-            };
-            graph = format!(
-                "{graph};[v]fps=30,setsar=1,format=yuv420p[hv];{haupt_ton}{AFMT}[ha];\
-                 [1:v]scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,fps=30,setsar=1,format=yuv420p[ov];\
-                 {outro_ton}{AFMT}[oa];[hv][ha][ov][oa]concat=n=2:v=1:a=1[vo][ao]"
-            );
+            // (Kürzel, Datei, Länge, hat Ton) in der Reihenfolge der Eingänge: erst Warnung, dann Outro
+            let teile: Vec<(&str, &str, f64, bool)> =
+                self.intro.iter().map(|t| ("i", t.0, t.1, t.2)).chain(self.outro.iter().map(|t| ("o", t.0, t.1, t.2))).collect();
+            let mut toene = Vec::new();
+            for (nr, (k, _, _, hat_ton)) in teile.iter().enumerate() {
+                toene.push(if *hat_ton {
+                    format!("[{}:a]", nr + 1)
+                } else {
+                    graph = format!("{graph};anullsrc=r=44100:cl=stereo,atrim=duration=0.1[{k}stille]");
+                    format!("[{k}stille]")
+                });
+            }
+            graph = format!("{graph};[v]fps=30,setsar=1,format=yuv420p[hv];{haupt_ton}{AFMT}[ha]");
+            for (nr, (k, _, _, _)) in teile.iter().enumerate() {
+                graph = format!(
+                    "{graph};[{}:v]scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,fps=30,setsar=1,format=yuv420p[{k}v];\
+                     {}{AFMT}[{k}a]",
+                    nr + 1,
+                    toene[nr]
+                );
+            }
+            let vor = if self.intro.is_some() { "[iv][ia]" } else { "" };
+            let nach = if self.outro.is_some() { "[ov][oa]" } else { "" };
+            graph = format!("{graph};{vor}[hv][ha]{nach}concat=n={}:v=1:a=1[vo][ao]", teile.len() + 1);
             // Gesamtlänge bleibt ≤ 180 s
-            a.extend(["-t".into(), format!("{:.2}", (180.0 - laenge).max(5.0)), "-i".into(), self.src.into(), "-i".into(), datei.into()]);
+            let extra: f64 = teile.iter().map(|t| t.2).sum();
+            a.extend(["-t".into(), format!("{:.2}", (180.0 - extra).max(5.0)), "-i".into(), self.src.into()]);
+            for (_, datei, _, _) in &teile {
+                a.extend(["-i".into(), datei.to_string()]);
+            }
             (v, au) = ("[vo]", "[ao]");
         } else {
             a.extend(["-t".into(), "180".into(), "-i".into(), self.src.into()]);
@@ -961,6 +991,16 @@ pub async fn outro(app: &App) -> Option<(String, f64)> {
         return None;
     }
     let datei = app.cfg.outro_file.clone();
+    let laenge = crate::video::probe_duration(FsPath::new(&datei)).await?;
+    Some((datei, laenge))
+}
+
+/// Spoiler-Warnung (Datei, Länge in s) – nur wenn Sonnet den Clip als Spoiler gemeldet hat, eingeschaltet und vorhanden
+pub async fn intro(app: &App, bild: &crate::bild::Bild) -> Option<(String, f64)> {
+    if !bild.spoiler || !app.state.lock().unwrap().settings.spoiler_intro || app.cfg.spoiler_file.is_empty() {
+        return None;
+    }
+    let datei = app.cfg.spoiler_file.clone();
     let laenge = crate::video::probe_duration(FsPath::new(&datei)).await?;
     Some((datei, laenge))
 }

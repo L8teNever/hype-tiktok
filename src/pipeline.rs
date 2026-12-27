@@ -64,6 +64,9 @@ pub struct Settings {
     /// eigenes Outro („Mehr Clips? Folg halt“) hinten an jedes Video
     #[serde(default = "default_true")]
     pub outro: bool,
+    /// Spoiler-Warnung vor Clips, die Sonnet als Spoiler meldet (`bild.spoiler`)
+    #[serde(default = "default_true")]
+    pub spoiler_intro: bool,
     /// streamt der Kanal mit einem anderen Streamer zusammen: dessen Sicht auf denselben Moment darunterlegen
     #[serde(default = "default_true")]
     pub zweite_sicht: bool,
@@ -387,6 +390,7 @@ impl PipelineState {
                 zensieren: true,
                 helfer_whisper: false,
                 outro: true,
+                spoiler_intro: true,
                 zweite_sicht: true,
                 streamer_wissen: true,
                 hook: true,
@@ -1223,6 +1227,7 @@ pub struct SettingsBody {
     tiktok_privat: Option<bool>,
     untertitel: Option<bool>,
     outro: Option<bool>,
+    spoiler_intro: Option<bool>,
     zweite_sicht: Option<bool>,
     streamer_wissen: Option<bool>,
     hook: Option<bool>,
@@ -1276,6 +1281,9 @@ pub async fn put_settings(State(app): State<App>, Json(body): Json<SettingsBody>
         }
         if let Some(o) = body.outro {
             s.outro = o;
+        }
+        if let Some(o) = body.spoiler_intro {
+            s.spoiler_intro = o;
         }
         if let Some(z) = body.streamer_wissen {
             s.streamer_wissen = z;

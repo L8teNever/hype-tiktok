@@ -47,6 +47,7 @@ RUN apt-get update \
 COPY scripts/tiktok-web.mjs /opt/tiktok-web/tiktok-web.mjs
 COPY scripts/youtube-web.mjs /opt/tiktok-web/youtube-web.mjs
 COPY assets/outro.mp4 /opt/hype/outro.mp4
+COPY assets/intro-spoiler.mp4 /opt/hype/intro-spoiler.mp4
 COPY scripts/nvidia-asr.py /opt/hype/nvidia-asr.py
 WORKDIR /
 

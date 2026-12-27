@@ -142,6 +142,12 @@
 - Outro (Einstellung `outro`, Standard an): `assets/outro.mp4` liegt im Image als `/opt/hype/outro.mp4` (`OUTRO_FILE`, leer = keins).
   `tiktok::render` hängt es per `concat` an (beide Teile 1080×1920/30 fps/yuv420p, Ton 44,1 kHz Stereo; ohne Ton im Clip
   bzw. Outro → Stille), Hauptteil dann auf 180 s minus Outro gekürzt. Die Endkontrolle (`abnahme.rs`) schaut nur den Hauptteil an.
+- Spoiler-Warnung (Einstellung `spoiler_intro`, Standard an): Sonnet setzt `bild.spoiler` (nur echtes true: Clip verrät Handlung von
+  Spiel/Film/Serie; Opus-Vorschlag und zweite Sicht behalten den Wert) → `tiktok::intro` → `assets/intro-spoiler.mp4` (im Image
+  `/opt/hype/intro-spoiler.mp4`, `SPOILER_FILE`, leer = keine) steht per `concat` VOR dem Hauptteil (`Render.intro`, Eingang 1, Outro dann 2).
+  Hook/Untertitel/Wechsel/Piep zählen weiter ab Clip-Beginn; Hauptteil auf 180 s minus Warnung minus Outro gekürzt. Mit Warnung rendert
+  der Server selbst (Positivliste des PC-Helfers kennt den dritten Eingang nicht). Endkontrolle überspringt die Warnung
+  (`video::contact_sheet_ab`). Test: `SPOILER=1 UT=1 scripts/test/e2e-untertitel.sh` (Bild `/tmp/e2e-spoiler.jpg`).
 - TikTok-API kann nur Entwürfe (inbox, max. 5 ungepostete/24 h), keine Beschreibung. Direkt gepostet wird nur im
   Browser-Modus (inoffiziell, eigenes Clip-Konto, Grenze = Einstellung `tiktok_max_day`, 1–500, gilt auch für den Knopf). Regeln dort: Cookie nie loggen/zurückgeben,
   bei „privat“ abbrechen statt öffentlich posten, Erfolg nur bei eindeutigem Signal, kein Captcha-Lösen, keine Wiederholungsschleifen.

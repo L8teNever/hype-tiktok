@@ -158,9 +158,18 @@ pub fn sheet_filter(duration: f64, font: Option<&str>, n: u32, width: u32) -> St
 }
 
 pub async fn contact_sheet(app: &App, src: &Path, dest: &Path, duration: f64, n: u32, width: u32) -> anyhow::Result<()> {
+    contact_sheet_ab(app, src, dest, 0.0, duration, n, width).await
+}
+
+/// wie `contact_sheet`, aber erst ab `ab` Sekunden (Zeiten auf der Tafel zählen ab dort)
+pub async fn contact_sheet_ab(app: &App, src: &Path, dest: &Path, ab: f64, duration: f64, n: u32, width: u32) -> anyhow::Result<()> {
     let font = Path::new(FONT).exists().then_some(FONT);
     let mut cmd = tokio::process::Command::new(&app.cfg.ffmpeg_bin);
-    cmd.args(["-y", "-loglevel", "error", "-i"])
+    cmd.args(["-y", "-loglevel", "error"]);
+    if ab.is_finite() && ab > 0.0 {
+        cmd.args(["-ss", &format!("{ab:.2}")]);
+    }
+    cmd.arg("-i")
         .arg(src)
         .args(["-vf", &sheet_filter(duration, font, n, width), "-frames:v", "1", "-q:v", "4"])
         .arg(dest);

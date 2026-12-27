@@ -260,7 +260,7 @@ const layoutName = (l) => (LAYOUT[l.layout] || l.layout) + (l.layout === "zoom" 
 function bildName(b) {
   if (!b) return "Ganzes Bild (Standard)";
   const wechsel = (b.wechsel || []).map((w) => ` → ab ${Math.round(Number(w.ab_s))} s ${layoutName(w)}`).join("");
-  return layoutName(b) + wechsel + (b.untertitel_im_bild ? " · Untertitel vom Stream" : "");
+  return layoutName(b) + wechsel + (b.untertitel_im_bild ? " · Untertitel vom Stream" : "") + (b.spoiler ? " · ⚠️ Spoiler-Warnung davor" : "");
 }
 function bildLine(b) {
   if (!b) return "";
@@ -470,6 +470,7 @@ function renderTikTok() {
   $("s-tt-ut").checked = s.untertitel !== false;
   $("s-tt-hook").checked = s.hook !== false;
   $("s-tt-outro").checked = s.outro !== false;
+  $("s-tt-spoiler").checked = s.spoiler_intro !== false;
   $("s-tt-duo").checked = s.zweite_sicht !== false;
   $("s-tt-zensur").checked = s.zensieren !== false;
   $("s-tt-hw").checked = s.helfer_whisper === true;
@@ -878,7 +879,7 @@ function fillSettings() {
 }
 $("settings").oninput = () => { state.settingsDirty = true; };
 // TikTok-Einstellungen speichern sofort
-["s-tt-auto", "s-tt-max", "s-tt-privat", "s-tt-ut", "s-tt-hook", "s-tt-outro", "s-tt-duo", "s-tt-zensur", "s-tt-hw"].forEach((id) => {
+["s-tt-auto", "s-tt-max", "s-tt-privat", "s-tt-ut", "s-tt-hook", "s-tt-outro", "s-tt-spoiler", "s-tt-duo", "s-tt-zensur", "s-tt-hw"].forEach((id) => {
   $(id).onchange = async () => {
     try {
       state.data = await api("/settings", { method: "PUT", body: {
@@ -887,6 +888,7 @@ $("settings").oninput = () => { state.settingsDirty = true; };
         tiktok_privat: $("s-tt-privat").checked,
         untertitel: $("s-tt-ut").checked,
         outro: $("s-tt-outro").checked,
+        spoiler_intro: $("s-tt-spoiler").checked,
         zweite_sicht: $("s-tt-duo").checked,
         hook: $("s-tt-hook").checked,
         zensieren: $("s-tt-zensur").checked,

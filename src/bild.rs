@@ -87,6 +87,9 @@ pub struct Bild {
     /// Stream hat schon eigene, eingebrannte Untertitel → unsere weglassen (sonst doppelt)
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub untertitel_im_bild: bool,
+    /// Clip verrät Wichtiges aus der Handlung eines Spiels/Films/einer Serie → Spoiler-Warnung davor (`tiktok::intro`)
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub spoiler: bool,
     /// Hook-Text, der am Anfang oben im Video steht (Modelltext, nur über `hook_saeubern`)
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub hook: String,
@@ -97,7 +100,7 @@ pub struct Bild {
 
 impl Default for Bild {
     fn default() -> Self {
-        Bild { layout: Layout::Ganz, x: 0.5, y: 0.5, zoom: 1.0, cam: None, plan: String::new(), untertitel_im_bild: false, hook: String::new(), wechsel: Vec::new() }
+        Bild { layout: Layout::Ganz, x: 0.5, y: 0.5, zoom: 1.0, cam: None, plan: String::new(), untertitel_im_bild: false, spoiler: false, hook: String::new(), wechsel: Vec::new() }
     }
 }
 
@@ -170,13 +173,16 @@ höchstens 2, je Abschnitt mind. 4 s, nie in den ersten 4 s. Nur nutzen, wenn ei
 im Zweifel lieber etwas früher wechseln (zu spät verpasst die Szene). Oben im \"bild\" steht das Layout vom Anfang. \
 \"untertitel_im_bild\" = true, wenn der Streamer schon eigene Untertitel/Live-Captions ins Bild eingeblendet hat \
 (gesprochener Text als Schrift, meist unten) – dann blenden wir keine zweiten ein; sonst false. \
+\"spoiler\" = true, wenn der Clip Wichtiges aus der Handlung eines Spiels, Films oder einer Serie verrät (Ende, Wendung, \
+Tod einer Figur, Endgegner, große Enthüllung), worüber sich jemand ärgern würde, der es noch nicht gespielt/gesehen hat – \
+dann kommt eine Spoiler-Warnung vor das Video. Normales Gameplay, Multiplayer, Reaktionen, Alltag = false; im Zweifel false. \
 \"hook\" = kurzer Text, der in den ersten Sekunden groß oben im Video steht und zum Weiterschauen bringt \
 (max. 6 Wörter, Sprache des Streams, locker wie auf TikTok, z. B. \"Eli hat sich eingeschissen\", \"Wie bekommt man so Angst?\", \
 \"Er hat es nicht kommen sehen\"). Neugierig machen, nicht die Pointe verraten, keine Hashtags, keine Emojis, kein reiner Clip-Titel. \
 \"plan\" = 1 Satz, was man sieht und warum so.";
 
 pub const FORMAT: &str = "\"bild\": {\"layout\": \"ganz\"|\"zoom\"|\"geteilt\"|\"cam\", \"x\": 0-100, \"y\": 0-100, \"zoom\": 1-3.5, \
-\"cam\": {\"x\": 0-100, \"y\": 0-100, \"b\": 0-100, \"h\": 0-100} (bei geteilt/cam), \"wechsel\": [{\"ab_s\": Zahl, \"layout\": …, \"x\": …, \"y\": …, \"zoom\": …}], \"untertitel_im_bild\": true|false, \"hook\": \"…\", \"plan\": \"…\"}";
+\"cam\": {\"x\": 0-100, \"y\": 0-100, \"b\": 0-100, \"h\": 0-100} (bei geteilt/cam), \"wechsel\": [{\"ab_s\": Zahl, \"layout\": …, \"x\": …, \"y\": …, \"zoom\": …}], \"untertitel_im_bild\": true|false, \"spoiler\": true|false, \"hook\": \"…\", \"plan\": \"…\"}";
 
 fn num(v: &Value) -> Option<f64> {
     v.as_f64().filter(|n| n.is_finite())
@@ -216,6 +222,7 @@ pub fn parse(raw: &Value) -> Option<Bild> {
     }
     // nur echtes true zählt
     out.untertitel_im_bild = b["untertitel_im_bild"].as_bool() == Some(true);
+    out.spoiler = b["spoiler"].as_bool() == Some(true);
     out.hook = hook_saeubern(b["hook"].as_str().unwrap_or(""));
     out.plan = b["plan"].as_str().unwrap_or("").chars().filter(|c| !c.is_control()).take(300).collect::<String>().trim().to_string();
     Some(out)
@@ -750,6 +757,8 @@ mod tests {
         assert!(parse(&json!({"bild": {"untertitel_im_bild": true}})).unwrap().untertitel_im_bild);
         assert!(!parse(&json!({"bild": {"untertitel_im_bild": "true"}})).unwrap().untertitel_im_bild);
         assert!(!parse(&json!({"bild": {}})).unwrap().untertitel_im_bild);
+        assert!(parse(&json!({"bild": {"spoiler": true}})).unwrap().spoiler);
+        assert!(!parse(&json!({"bild": {"spoiler": "true"}})).unwrap().spoiler && !parse(&json!({"bild": {}})).unwrap().spoiler);
         // Hook: Modelltext gesäubert
         assert_eq!(parse(&json!({"bild": {"hook": "Eli hat sich {\\an8}eingeschissen 💀\n#fail"}})).unwrap().hook, "Eli hat sich an8eingeschissen fail");
         assert_eq!(parse(&json!({"bild": {"hook": 5}})).unwrap().hook, "");
