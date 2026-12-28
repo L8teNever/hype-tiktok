@@ -842,11 +842,18 @@ async fn render(
         && crate::untertitel::marker(app, &q.ton.woerter, stil == "marker_tuerkis", &mov_pfad).await;
     let einbl: &[crate::untertitel::Einbl] = if bild.untertitel_im_bild || marker { &[] } else { &q.ton.einbl };
     let hook = if app.state.lock().unwrap().settings.hook { bild.hook.as_str() } else { "" };
+    let geteilt = bild.layout == crate::bild::Layout::Geteilt;
+    // Hook im selben gemalten Stil wie Untertitel und Thumbnail (eigener kurzer Streifen); klappt das nicht → ASS-Hook
+    let hook_pfad = out.with_extension("hook.mov");
+    let hook_gemalt =
+        stil != "klassisch" && !hook.is_empty() && crate::untertitel::marker_hook(app, hook, stil == "marker_tuerkis", &hook_pfad).await;
+    let hook_mov = hook_gemalt.then(|| (hook_pfad.as_path(), (if geteilt { 720 } else { 360 }) - crate::untertitel::HOOK_MITTE));
+    let hook = if hook_gemalt { "" } else { hook };
     let ass_pfad = out.with_extension("ass");
     let ass = if (einbl.is_empty() && hook.is_empty()) || !crate::untertitel::pfad_ok(&ass_pfad) {
         None
     } else {
-        let text = crate::untertitel::ass(einbl, hook, bild.layout == crate::bild::Layout::Geteilt);
+        let text = crate::untertitel::ass(einbl, hook, geteilt);
         match tokio::fs::write(&ass_pfad, text).await {
             Ok(()) => Some(ass_pfad.as_path()),
             Err(e) => {
@@ -860,9 +867,12 @@ async fn render(
         Some(d) => format!("{channel}+{d}"),
         None => channel.to_string(),
     };
-    let res = render_mit(app, src, out, &kanaele, bild, q, ass, marker.then_some(mov_pfad.as_path()), cover).await;
+    let res = render_mit(app, src, out, &kanaele, bild, q, ass, marker.then_some(mov_pfad.as_path()), hook_mov, cover).await;
     if marker {
         let _ = tokio::fs::remove_file(&mov_pfad).await;
+    }
+    if hook_gemalt {
+        let _ = tokio::fs::remove_file(&hook_pfad).await;
     }
     if ass.is_some() {
         let _ = tokio::fs::remove_file(&ass_pfad).await;
@@ -880,6 +890,7 @@ async fn render_mit(
     q: &Quelle,
     ass: Option<&FsPath>,
     marker: Option<&FsPath>,
+    hook: Option<(&FsPath, i32)>,
     cover: Option<&FsPath>,
 ) -> anyhow::Result<()> {
     let outro = outro(app).await;
@@ -907,6 +918,10 @@ async fn render_mit(
         if let Some(m) = marker {
             dateien.push(("ut.mov".into(), m.to_path_buf()));
         }
+        // kennt erst die neue exe (alte lehnt ab → Server rendert)
+        if let Some((h, _)) = hook {
+            dateien.push(("hook.mov".into(), h.to_path_buf()));
+        }
         if let Some((d, _)) = &outro {
             dateien.push(("outro.mp4".into(), d.into()));
         }
@@ -922,6 +937,7 @@ async fn render_mit(
             outro: outro.as_ref().map(|(_, l)| ("outro.mp4", *l, outro_ton)),
             intro: None,
             marker: marker.map(|_| "ut.mov"),
+            hook: hook.map(|(_, y)| ("hook.mov", y)),
             cover: cover.map(|_| "cover.jpg"),
             out: "out.mp4",
         };
@@ -930,6 +946,7 @@ async fn render_mit(
         }
     }
     let marker_s = marker.map(|m| m.to_string_lossy().into_owned());
+    let hook_s = hook.map(|(h, y)| (h.to_string_lossy().into_owned(), y));
     let cover_s = cover.map(|m| m.to_string_lossy().into_owned());
     let r = Render {
         graph: crate::bild::filter(bild, q.aus.as_ref(), ass, channel, font),
@@ -939,6 +956,7 @@ async fn render_mit(
         outro: outro.as_ref().map(|(d, l)| (d.as_str(), *l, outro_ton)),
         intro: intro.as_ref().map(|(d, l)| (d.as_str(), *l, intro_ton)),
         marker: marker_s.as_deref(),
+        hook: hook_s.as_ref().map(|(h, y)| (h.as_str(), *y)),
         cover: cover_s.as_deref(),
         out: &out.to_string_lossy(),
     };
@@ -960,6 +978,8 @@ struct Render<'a> {
     intro: Option<(&'a str, f64, bool)>,
     /// gemalte Marker-Untertitel: durchsichtiger Streifen (letzter Eingang), liegt ab `bild::MARKER_Y` über dem Hauptteil
     marker: Option<&'a str>,
+    /// gemalter Hook: durchsichtiger Streifen (Eingang nach dem Marker-Streifen), Oberkante y; endet nach `HOOK_S` von selbst
+    hook: Option<(&'a str, i32)>,
     /// Thumbnail (1080×1920): liegt die ersten `COVER_S` über dem allerersten Bild des fertigen Videos (allerletzter Eingang)
     cover: Option<&'a str>,
     out: &'a str,
@@ -972,11 +992,14 @@ impl Render<'_> {
     /// ffmpeg-Argumente (ohne Programmnamen)
     fn args(&self) -> Vec<String> {
         let mut graph = self.graph.clone();
-        if self.marker.is_some() {
-            // Streifen nur über den Hauptteil (vor Warnung/Outro); Eingang = nach src, Warnung und Outro
-            let nr = 1 + usize::from(self.intro.is_some()) + usize::from(self.outro.is_some());
+        // gemalte Streifen (Untertitel, dann Hook) nur über den Hauptteil (vor Warnung/Outro); Eingänge = nach src, Warnung und Outro
+        let streifen: Vec<(&str, &str, i32)> =
+            self.marker.iter().map(|m| (*m, "vb", crate::bild::MARKER_Y as i32)).chain(self.hook.iter().map(|h| (h.0, "vh", h.1))).collect();
+        let streifen = if self.graph.ends_with("[v]") { streifen } else { Vec::new() };
+        let erster = 1 + usize::from(self.intro.is_some()) + usize::from(self.outro.is_some());
+        for (i, (_, k, y)) in streifen.iter().enumerate() {
             if let Some(g) = graph.strip_suffix("[v]") {
-                graph = format!("{g}[vb];[vb][{nr}:v]overlay=x=0:y={}:eof_action=pass,format=yuv420p[v]", crate::bild::MARKER_Y);
+                graph = format!("{g}[{k}];[{k}][{}:v]overlay=x=0:y={y}:eof_action=pass,format=yuv420p[v]", erster + i);
             }
         }
         // Schimpfwörter überpiepen (Spannen kommen nur vor, wenn Ton erkannt wurde, also eine Tonspur da ist)
@@ -1034,8 +1057,8 @@ impl Render<'_> {
             (v, au) = ("[v]", if ton.is_some() { "[a]" } else { "0:a?" });
         }
         let mut eingaenge = 1 + usize::from(self.intro.is_some()) + usize::from(self.outro.is_some());
-        if let Some(m) = self.marker.filter(|_| self.graph.ends_with("[v]")) {
-            a.extend(["-i".into(), m.into()]);
+        for (datei, _, _) in &streifen {
+            a.extend(["-i".into(), datei.to_string()]);
             eingaenge += 1;
         }
         let mut v = v;

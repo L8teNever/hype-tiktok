@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 
 const STANDARD_SERVER: &str = "http://10.7.0.1:8464";
 /// erlaubte Eingabedateien (vom Server vorgegebene feste Namen)
-const NAMEN: [&str; 7] = ["src.mp4", "ut.ass", "ut.mov", "font.ttf", "outro.mp4", "cover.jpg", "ton.wav"];
+const NAMEN: [&str; 8] = ["src.mp4", "ut.ass", "ut.mov", "hook.mov", "font.ttf", "outro.mp4", "cover.jpg", "ton.wav"];
 /// längster Lauf
 const MAX_LAUF: Duration = Duration::from_secs(900);
 

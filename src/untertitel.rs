@@ -439,14 +439,47 @@ pub fn marker_json(woerter: &[Wort], tuerkis: bool) -> String {
 /// durchsichtigen Streifen (1080×520, QuickTime RLE mit Alpha) nach `mov`; aufgelegt wird er in `tiktok::Render`.
 /// Jeder Fehler → false, dann nimmt `tiktok::render` die klassischen ASS-Untertitel.
 pub async fn marker(app: &App, woerter: &[Wort], tuerkis: bool, mov: &Path) -> bool {
+    let Some(ende) = woerter.last().map(|w| w.bis) else { return false };
+    // malen kostet CPU (etwa 1 s je Wort, ein Kern); Zeitlimit wächst mit der Wortzahl
+    let limit = (60 + 4 * woerter.len().min(MARKER_WORTE_MAX) as u64).min(900);
+    malen(app, marker_json(woerter, tuerkis), tuerkis, mov, (ende + 1.0).clamp(1.0, 180.0), MARKER_GROESSE, false, limit).await
+}
+
+/// Schriftgröße des gemalten Hooks (größer als die Untertitel; lange Hooks macht das Skript selbst kleiner bzw. zweizeilig)
+const HOOK_GROESSE: &str = "84";
+
+/// so weit unter der Oberkante des Streifens liegt die Mitte der gemalten Hook-Schrift (ausgemessen bei `HOOK_GROESSE`)
+pub const HOOK_MITTE: i32 = 277;
+
+/// Wortliste für den gemalten Hook: alle Wörter stehen die ganze Zeit, der Markerbalken wandert einmal durch
+fn hook_json(hook: &str) -> Option<String> {
+    let worte: Vec<String> = hook.split_whitespace().map(marker_wort).collect();
+    if worte.is_empty() {
+        return None;
+    }
+    let je = (HOOK_S - 0.5) / worte.len() as f64;
+    let liste: Vec<serde_json::Value> =
+        worte.iter().enumerate().map(|(i, w)| serde_json::json!({"word": w, "start": i as f64 * je, "end": (i + 1) as f64 * je})).collect();
+    Some(serde_json::Value::Array(liste).to_string())
+}
+
+/// Hook im Marker-Stil (gleiches Skript wie die Untertitel, Zusatz `--ein-happen`): durchsichtiger Streifen, `HOOK_S` lang.
+/// `hook` ist schon gesäubert (`bild::hook_saeubern`) und geht nur als Datei hinein. Fehler → false, dann bleibt der ASS-Hook.
+pub async fn marker_hook(app: &App, hook: &str, tuerkis: bool, mov: &Path) -> bool {
+    let Some(json) = hook_json(hook) else { return false };
+    malen(app, json, tuerkis, mov, HOOK_S, HOOK_GROESSE, true, 90).await
+}
+
+/// ein Lauf des Marker-Skripts: Wortliste → Streifen `mov`
+#[allow(clippy::too_many_arguments)]
+async fn malen(app: &App, worte: String, tuerkis: bool, mov: &Path, dauer: f64, groesse: &str, ein_happen: bool, limit: u64) -> bool {
     let mut teile = app.cfg.marker_cmd.split_whitespace();
     let Some(prog) = teile.next() else { return false };
-    let Some(ende) = woerter.last().map(|w| w.bis) else { return false };
     if !pfad_ok(mov) {
         return false;
     }
     let json = mov.with_extension("worte.json");
-    if let Err(e) = tokio::fs::write(&json, marker_json(woerter, tuerkis)).await {
+    if let Err(e) = tokio::fs::write(&json, worte).await {
         tracing::warn!("Marker-Untertitel: Wortliste nicht schreibbar: {e}");
         return false;
     }
@@ -457,11 +490,14 @@ pub async fn marker(app: &App, woerter: &[Wort], tuerkis: bool, mov: &Path) -> b
         .arg("--out")
         .arg(mov)
         .args(["--bild", "1080x1920", "--fps", "30", "--band", "--farbe", if tuerkis { "tuerkis" } else { "rot" }])
-        .args(["--dauer", &format!("{:.2}", (ende + 1.0).clamp(1.0, 180.0))])
-        .args(["--groesse", MARKER_GROESSE])
+        .args(["--dauer", &format!("{dauer:.2}")])
+        .args(["--groesse", groesse])
         .stdout(std::process::Stdio::null());
-    // malen kostet CPU (etwa 1 s je Wort, ein Kern) → nur eins gleichzeitig; Zeitlimit wächst mit der Wortzahl
-    let limit = (60 + 4 * woerter.len().min(MARKER_WORTE_MAX) as u64).min(900);
+    if ein_happen {
+        // breiter und mittig: der Hook steht allein im Bild
+        cmd.args(["--ein-happen", "--breite", "0.88", "--mitte", "0.5"]);
+    }
+    // nur eins gleichzeitig
     let res = {
         let _platz = MALEN.lock().await;
         crate::tiktok::run_cmd(cmd, "Marker-Untertitel", limit).await

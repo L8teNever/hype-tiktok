@@ -93,7 +93,10 @@
   durchsichtige Streifen 1080×520 als `.mov` (qtrle). Schriftgröße per `--groesse` (`MARKER_GROESSE` 68, klassisch ASS 52 – kleiner auf Wunsch des Nutzers). `untertitel::marker` schreibt `Ton.woerter` als `worte.json` (gesäubert, zensiert: „F#%&“, die
   Schrift kennt kein `*`), ein Lauf gleichzeitig (~1 s je Wort); `tiktok::Render.marker` legt den Streifen als LETZTEN Eingang per `overlay` ab
   `bild::MARKER_Y` über den Hauptteil (vor Warnung/Outro), ASS enthält dann nur noch den Hook. Fehler/kein Skript → klassische ASS-Untertitel.
-  PC-Helfer kennt `ut.mov` erst ab der neuen exe (alte lehnt ab → Server rendert). Test: `MARKER=1 GROQ=gut scripts/test/e2e-untertitel.sh`.
+  Hook im selben Stil (`untertitel::marker_hook`, nicht bei `klassisch`): gleiches Skript mit unserem Zusatz `--ein-happen` (alle Wörter stehen zusammen,
+  der Balken wandert einmal durch; `HOOK_GROESSE` 84, `--breite 0.88`) → eigener Streifen `hook.mov` (`HOOK_S` lang, endet von selbst), `Render.hook` =
+  Eingang nach dem Untertitel-Streifen, Oberkante = Naht 720 bzw. 360 minus `HOOK_MITTE` (ausgemessen); Fehler → ASS-Hook wie bisher.
+  PC-Helfer kennt `ut.mov`/`hook.mov` erst ab der neuen exe (alte lehnt ab → Server rendert). Test: `MARKER=1 GROQ=gut scripts/test/e2e-untertitel.sh`.
   Einstellung `helfer_whisper` (Standard aus, Wunsch des Nutzers): aus = der PC-Helfer rendert nur, Untertitel/Zensur kommen dann nur über NVIDIA.
 - Thumbnail (`cover.rs`): Sonnet setzt `bild.cover{text, zeit_s, x, laune}` → `bild::cover_lesen` (Text über `cover_text` ≤ `COVER_MAX`, `laune` nur aus
   `LAUNEN`, sonst „schock“; ohne brauchbaren Text kein Cover; Opus-Vorschlag und zweite Sicht behalten es). Gemalt wird NUR mit dem Cover-Maler aus

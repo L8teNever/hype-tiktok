@@ -9,6 +9,7 @@ Endet --out auf .mov, kommt nur der Untertitel als transparentes Video heraus.
 
 Zusatz fuer hype-tiktok (sonst unveraendert): --bild BxH --dauer S [--fps N] statt --video (kein Video noetig),
 --band schreibt in die .mov nur den 520 px hohen Streifen (ohne Rand), das Auflegen macht dann der eigene Render.
+--ein-happen laesst alle Woerter zusammen stehen (fuer den Hook am Anfang).
 """
 import argparse, json, math, os, random, re, subprocess, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -48,14 +49,14 @@ def erkennen(video, sprache, modell):
     return [(a, b, c, None) for a, b, c in o]
 
 
-def gruppen(ws, maxw):
+def gruppen(ws, maxw, ein=False):
     """Kurze Happen: hoechstens maxw Woerter, neuer Happen bei Pause, Satzende oder Ueberlaenge."""
     g = [[]]
     for t, a, e, fb in ws:
         s = sauber(t).rstrip('.,:-') or sauber(t)
         if not s: continue
         v = g[-1]
-        if v and (len(v) >= maxw or a-v[-1][2] > .55 or v[-1][3] or v[-1][4] != fb or textmass(' '.join(x[0] for x in v)+' '+s) > 13): g.append([]); v = g[-1]   # neuer Happen auch bei Sprecherwechsel
+        if v and not ein and (len(v) >= maxw or a-v[-1][2] > .55 or v[-1][3] or v[-1][4] != fb or textmass(' '.join(x[0] for x in v)+' '+s) > 13): g.append([]); v = g[-1]   # neuer Happen auch bei Sprecherwechsel
         v.append((s, a, max(e, a+.06), t.rstrip()[-1:] in '.!?', fb))
     return [x for x in g if x]
 
@@ -101,12 +102,13 @@ def main():
     p = argparse.ArgumentParser(description='Gemalte Wort-fuer-Wort-Untertitel'); p.add_argument('--video'); p.add_argument('--bild', help='BxH statt --video'); p.add_argument('--dauer', type=float); p.add_argument('--fps', type=float, default=30); p.add_argument('--band', action='store_true', help='.mov nur als Streifen'); p.add_argument('--worte'); p.add_argument('--out', default='untertitel.mp4')
     p.add_argument('--farbe', choices=('rot', 'tuerkis'), default='rot'); p.add_argument('--hoehe', type=float, default=.60, help='senkrechte Mitte, 0 oben bis 1 unten'); p.add_argument('--mitte', type=float, default=.47); p.add_argument('--breite', type=float, default=.76)
     p.add_argument('--groesse', type=float, default=104); p.add_argument('--max-worte', type=int, default=4); p.add_argument('--versatz', type=float, default=0, help='Sekunden, falls Text zu frueh oder spaet kommt'); p.add_argument('--sprache', default='de'); p.add_argument('--modell', default='small')
+    p.add_argument('--ein-happen', action='store_true', help='Zusatz: alle Woerter bleiben zusammen stehen (Hook)')
     a = p.parse_args()
     if a.bild and a.dauer: w, h = (int(x) for x in a.bild.split('x')); dauer, fps = a.dauer, a.fps
     elif a.video: w, h, dauer, fps = info(a.video)
     else: sys.exit('--video oder --bild mit --dauer angeben.')
     fps = min(60, fps); cw = 1080 if h >= w else 1920
-    ws = worte_laden(a.worte) if a.worte else erkennen(a.video, a.sprache, a.modell); ws = [(t, s+a.versatz, e+a.versatz, fb) for t, s, e, fb in ws]; gs = gruppen(ws, a.max_worte)
+    ws = worte_laden(a.worte) if a.worte else erkennen(a.video, a.sprache, a.modell); ws = [(t, s+a.versatz, e+a.versatz, fb) for t, s, e, fb in ws]; gs = gruppen(ws, a.max_worte, a.ein_happen)
     if not gs: sys.exit('Keine Woerter gefunden.')
     m = Maler(a, cw); leer = bytes(cw*520*4); k = w/cw; y0 = round(a.hoehe*h-250*k); bh = round(520*k/2)*2
     roh = ['-f', 'rawvideo', '-pix_fmt', 'bgra', '-s', f'{cw}x520', '-r', f'{fps:.5f}', '-i', '-']; lage = f'format=gbrap,unpremultiply=inplace=1,scale={w}:{bh}'
