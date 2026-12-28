@@ -474,6 +474,7 @@ function renderTikTok() {
   $("auto-btn").classList.toggle("on", !!s.tiktok_auto);
   $("s-tt-privat").checked = s.tiktok_privat === true;
   $("s-tt-ut").checked = s.untertitel !== false;
+  if (document.activeElement !== $("s-tt-stil")) $("s-tt-stil").value = s.untertitel_stil || "marker_rot";
   $("s-tt-hook").checked = s.hook !== false;
   $("s-tt-outro").checked = s.outro !== false;
   $("s-tt-spoiler").checked = s.spoiler_intro !== false;
@@ -914,7 +915,7 @@ function fillSettings() {
 }
 $("settings").oninput = () => { state.settingsDirty = true; };
 // TikTok-Einstellungen speichern sofort
-["s-tt-auto", "s-tt-max", "s-tt-privat", "s-tt-ut", "s-tt-hook", "s-tt-outro", "s-tt-spoiler", "s-tt-duo", "s-tt-zensur", "s-tt-hw"].forEach((id) => {
+["s-tt-auto", "s-tt-max", "s-tt-privat", "s-tt-ut", "s-tt-hook", "s-tt-outro", "s-tt-spoiler", "s-tt-duo", "s-tt-zensur", "s-tt-hw", "s-tt-stil"].forEach((id) => {
   $(id).onchange = async () => {
     try {
       state.data = await api("/settings", { method: "PUT", body: {
@@ -922,6 +923,7 @@ $("settings").oninput = () => { state.settingsDirty = true; };
         tiktok_max_day: Math.min(500, Math.max(1, Number($("s-tt-max").value) || 3)),
         tiktok_privat: $("s-tt-privat").checked,
         untertitel: $("s-tt-ut").checked,
+        untertitel_stil: $("s-tt-stil").value,
         outro: $("s-tt-outro").checked,
         spoiler_intro: $("s-tt-spoiler").checked,
         zweite_sicht: $("s-tt-duo").checked,

@@ -61,6 +61,9 @@ pub struct Settings {
     /// Whisper für Untertitel/Zensur auch am PC-Helfer rechnen (aus = PC rendert nur, Untertitel nur über NVIDIA)
     #[serde(default)]
     pub helfer_whisper: bool,
+    /// Aussehen der Untertitel: `marker_rot` / `marker_tuerkis` (gemalt, gesprochenes Wort auf Farbbalken) oder `klassisch` (ASS)
+    #[serde(default = "stil_standard")]
+    pub untertitel_stil: String,
     /// eigenes Outro („Mehr Clips? Folg halt“) hinten an jedes Video
     #[serde(default = "default_true")]
     pub outro: bool,
@@ -82,6 +85,13 @@ pub struct Settings {
 }
 
 pub const PARALLEL_MAX: u32 = 20;
+
+/// erlaubte Werte für `untertitel_stil`
+pub const STILE: [&str; 3] = ["marker_rot", "marker_tuerkis", "klassisch"];
+
+fn stil_standard() -> String {
+    "marker_rot".into()
+}
 
 fn default_parallel() -> u32 {
     10
@@ -389,6 +399,7 @@ impl PipelineState {
                 untertitel: true,
                 zensieren: true,
                 helfer_whisper: false,
+                untertitel_stil: stil_standard(),
                 outro: true,
                 spoiler_intro: true,
                 zweite_sicht: true,
@@ -1233,6 +1244,7 @@ pub struct SettingsBody {
     hook: Option<bool>,
     zensieren: Option<bool>,
     helfer_whisper: Option<bool>,
+    untertitel_stil: Option<String>,
     parallel: Option<u32>,
 }
 
@@ -1299,6 +1311,9 @@ pub async fn put_settings(State(app): State<App>, Json(body): Json<SettingsBody>
         }
         if let Some(w) = body.helfer_whisper {
             s.helfer_whisper = w;
+        }
+        if let Some(st) = body.untertitel_stil.as_deref().filter(|st| STILE.contains(st)) {
+            s.untertitel_stil = st.to_string();
         }
         if let Some(n) = body.parallel {
             s.parallel = n.clamp(1, PARALLEL_MAX);

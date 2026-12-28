@@ -25,8 +25,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends build-essential
 FROM node:22-bookworm-slim
 ARG CLAUDE_CODE_VERSION=latest
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates tini curl ffmpeg python3 python3-pip fonts-dejavu-core \
- && pip3 install --no-cache-dir --break-system-packages nvidia-riva-client==2.29.0 \
+ && apt-get install -y --no-install-recommends ca-certificates tini curl ffmpeg python3 python3-pip fonts-dejavu-core libcairo2 \
+ && pip3 install --no-cache-dir --break-system-packages nvidia-riva-client==2.29.0 pillow cairocffi \
  && npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} \
  && curl -fsSL -o /usr/local/bin/yt-dlp https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp \
  && chmod 755 /usr/local/bin/yt-dlp \
@@ -49,6 +49,7 @@ COPY scripts/youtube-web.mjs /opt/tiktok-web/youtube-web.mjs
 COPY assets/outro.mp4 /opt/hype/outro.mp4
 COPY assets/intro-spoiler.mp4 /opt/hype/intro-spoiler.mp4
 COPY scripts/nvidia-asr.py /opt/hype/nvidia-asr.py
+COPY scripts/marker /opt/hype/marker
 WORKDIR /
 
 # 4) VPN nur für den TikTok-Browser: wireproxy (WireGuard im Userspace → SOCKS5, kein NET_ADMIN, Host bleibt unberührt)

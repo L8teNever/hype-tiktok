@@ -7,6 +7,7 @@
 # WECHSEL=1: 10-s-Clip, Sonnet plant „erst nur Cam, ab 6 s geteilt“ → gekürzt auf 1,5–10 s, Bilder bei 1,2/4/4,8/6,5 s (/tmp/e2e-ut-*-4.0s.jpg …).
 # NVIDIA=gut|ohne_zeiten|limit: Untertitel über den Riva-Nachbau (scripts/test/stub-riva.py, braucht pip nvidia-riva-client);
 #   gut → piept auch ohne Helfer, ohne_zeiten/limit → Rückfall PC-Helfer (mit HELFER=1). Schlüssel darf nirgends auftauchen.
+# MARKER=1: gemalte Marker-Untertitel (scripts/marker, braucht pip pillow cairocffi + libcairo2) statt ASS; ohne = klassisch.
 # GROQ=gut|ohne_zeiten|limit: dasselbe über den Groq-Nachbau (scripts/test/stub-groq.py); Groq wird vor NVIDIA gefragt.
 # Voraussetzung: cargo build, node + playwright in /opt/tiktok-web, ffmpeg, python3.
 set -u
@@ -87,6 +88,7 @@ node "$ROOT/scripts/test/stub-studio.mjs" >/dev/null & SP=$!
 export APP_PASSWORD= DATA_DIR="$T/data" PORT=18081 YTDLP_BIN="$T/ytdlp" CLAUDE_BIN="$T/claude" STAGE2_MODEL=sonnet STAGE1_MODEL=haiku \
   TWITCH_CLIENT_ID=x TWITCH_CLIENT_SECRET=y TWITCH_API_URL=http://127.0.0.1:9922 TWITCH_AUTH_URL=http://127.0.0.1:9922/token \
   GROQ_API_URL=http://127.0.0.1:9933 \
+  MARKER_CMD="$([ "${MARKER:-0}" = 1 ] && echo "python3 -I $ROOT/scripts/marker/clip_untertitel.py")" \
   NVIDIA_ASR_CMD="env NVIDIA_ASR_SERVER=127.0.0.1:50077 NVIDIA_ASR_SSL=0 python3 $ROOT/scripts/nvidia-asr.py" \
   TWITCH_CHANNELS=xqc WHISPER_BIN="$T/whisper" WHISPER_MODEL="$T/model.bin" \
   TIKTOK_WEB_CMD="env TT_BASE_URL=http://127.0.0.1:9911 TT_HEADLESS=1 node /opt/tiktok-web/tiktok-web.mjs"
@@ -141,6 +143,9 @@ if [ "${SPOILER:-0}" = 1 ]; then
   ffmpeg -loglevel error -y -ss 2.7 -i "$GANZ" -c:v libx264 -c:a aac "$T/ohne-warnung.mp4"; V="$T/ohne-warnung.mp4"
 fi
 ffmpeg -loglevel error -y -ss 1.2 -i "$V" -frames:v 1 /tmp/e2e-ut-$UT.jpg
+if [ "${MARKER:-0}" = 1 ]; then
+  grep -q "Marker-Untertitel" "$T/server.log" && { echo "Marker-Untertitel gescheitert"; grep "Marker-Untertitel" "$T/server.log"; fail=1; }
+fi
 if [ "${WECHSEL:-0}" = 1 ]; then
   # gekürzt auf 1,5–10 s: Hauptteil 8,5 s, Wechsel bei 4,5 s, schwarz (Ausschnitt) ab 5 s
   for z in 4.0 4.8 6.5; do ffmpeg -loglevel error -y -ss $z -i "$V" -frames:v 1 /tmp/e2e-ut-$UT-${z}s.jpg; done

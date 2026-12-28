@@ -27,6 +27,8 @@ const TEXT_STEP: i64 = 60;
 const TEXT_ABSTAND: i64 = 24;
 /// Unterkante unserer Untertitel: knapp über dem Kanal-Hinweis, bei jedem Layout gleich
 const UT_UNTEN: i64 = TEXT_Y - TEXT_ABSTAND - 16;
+/// Oberkante des Marker-Untertitel-Streifens (520 px hoch, Schrift liegt in dessen Mitte) – Schrift endet über dem Kanal-Hinweis
+pub const MARKER_Y: i64 = 840;
 /// Bild (ganz/zoom/Ausschnitt) rückt nach oben, bis der Textblock darunter passt – aber nicht über diese Linie
 /// (oben blendet TikTok „Folge ich | Für dich“ ein). Passt es so nicht, liegt der Text unten im Bild.
 const OBEN_MIN: i64 = 160;

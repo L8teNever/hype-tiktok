@@ -75,6 +75,13 @@
   Zensur (Einstellung `zensieren`, Standard an, gleicher Whisper-Lauf → `Ton{ass, piep}`): `schlimm` (Listen `SCHIMPF_TEIL`
   = Teilwort, `SCHIMPF_GANZ` = ganzes Wort) → `piep_zeiten` → `ton_filter` (Ton dort stumm + 1-kHz-Sinus, nur Zahlen, `[a]`),
   in den Untertiteln „F***“. Ohne Whisper (also ohne NVIDIA/PC-Helfer) keine Zensur.
+  Aussehen (Einstellung `untertitel_stil`: `marker_rot` Standard / `marker_tuerkis` / `klassisch` = ASS wie oben): Marker = gemalte Schrift aus
+  dem Paket des Nutzers (`scripts/marker/clip_untertitel.py` + `marker_stil.py`, im Image `/opt/hype/marker`, Aufruf `MARKER_CMD`, braucht pip
+  `pillow`/`cairocffi` + `libcairo2`; Stil nie mit Schrift/ASS/drawtext nachbauen). Unser Zusatz im Skript: `--bild BxH --dauer --band` → nur der
+  durchsichtige Streifen 1080×520 als `.mov` (qtrle). `untertitel::marker` schreibt `Ton.woerter` als `worte.json` (gesäubert, zensiert: „F#%&“, die
+  Schrift kennt kein `*`), ein Lauf gleichzeitig (~1 s je Wort); `tiktok::Render.marker` legt den Streifen als LETZTEN Eingang per `overlay` ab
+  `bild::MARKER_Y` über den Hauptteil (vor Warnung/Outro), ASS enthält dann nur noch den Hook. Fehler/kein Skript → klassische ASS-Untertitel.
+  PC-Helfer kennt `ut.mov` erst ab der neuen exe (alte lehnt ab → Server rendert). Test: `MARKER=1 GROQ=gut scripts/test/e2e-untertitel.sh`.
   Einstellung `helfer_whisper` (Standard aus, Wunsch des Nutzers): aus = der PC-Helfer rendert nur, Untertitel/Zensur kommen dann nur über NVIDIA.
 - NVIDIA-Untertitel (`nvidia.rs`, Einstellungen „NVIDIA-Untertitel“): gehostetes Whisper large-v3 auf build.nvidia.com (Riva gRPC
   `grpc.nvcf.nvidia.com:443`, `function-id` per `NVIDIA_ASR_FUNCTION`, Standard ungeprüft). `scripts/nvidia-asr.py` (pip `nvidia-riva-client`,

@@ -223,6 +223,8 @@ pub fn pfad_ok(p: &Path) -> bool {
 pub struct Ton {
     /// Untertitel-Einblendungen (leer = keine; die ASS-Datei schreibt erst `tiktok::render`, zusammen mit dem Hook)
     pub einbl: Vec<Einbl>,
+    /// dieselben Wörter einzeln mit Zeiten (gesäubert, zensiert) – für die gemalten Marker-Untertitel
+    pub woerter: Vec<Wort>,
     /// Zeitspannen (Sekunden in der Quelle), die überpiept werden
     pub piep: Vec<(f64, f64)>,
 }
@@ -358,7 +360,82 @@ async fn versuch(app: &App, src: &Path, out: &Path, mit_ut: bool, zensieren: boo
     }
     tracing::info!("Untertitel: {} Einblendungen", einbl.len());
     ton.einbl = einbl;
+    ton.woerter = ws;
     Ok(ton)
+}
+
+/// nur ein Marker-Lauf gleichzeitig
+static MALEN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// höchstens so viele Wörter gehen an das Marker-Skript
+const MARKER_WORTE_MAX: usize = 1500;
+
+/// Wort für die gemalte Schrift: sie kennt kein Sternchen, Zensiertes wird zu „F#%&“
+fn marker_wort(w: &str) -> String {
+    let ersatz = ['#', '%', '&'];
+    let mut n = 0;
+    w.chars()
+        .map(|c| {
+            if c == '*' {
+                n += 1;
+                ersatz[(n - 1) % ersatz.len()]
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
+/// Wortliste für `clip_untertitel.py` (`[{word, start, end}]`); der Text ist schon gesäubert und geht nur als Datei hinein
+pub fn marker_json(woerter: &[Wort]) -> String {
+    let liste: Vec<serde_json::Value> = woerter
+        .iter()
+        .take(MARKER_WORTE_MAX)
+        .map(|w| serde_json::json!({"word": marker_wort(&w.text), "start": w.von, "end": w.bis.max(w.von + 0.06)}))
+        .collect();
+    serde_json::Value::Array(liste).to_string()
+}
+
+/// Gemalte Marker-Untertitel (`scripts/marker/clip_untertitel.py`, Einstellung `untertitel_stil`): schreibt nur den
+/// durchsichtigen Streifen (1080×520, QuickTime RLE mit Alpha) nach `mov`; aufgelegt wird er in `tiktok::Render`.
+/// Jeder Fehler → false, dann nimmt `tiktok::render` die klassischen ASS-Untertitel.
+pub async fn marker(app: &App, woerter: &[Wort], tuerkis: bool, mov: &Path) -> bool {
+    let mut teile = app.cfg.marker_cmd.split_whitespace();
+    let Some(prog) = teile.next() else { return false };
+    let Some(ende) = woerter.last().map(|w| w.bis) else { return false };
+    if !pfad_ok(mov) {
+        return false;
+    }
+    let json = mov.with_extension("worte.json");
+    if let Err(e) = tokio::fs::write(&json, marker_json(woerter)).await {
+        tracing::warn!("Marker-Untertitel: Wortliste nicht schreibbar: {e}");
+        return false;
+    }
+    let mut cmd = tokio::process::Command::new(prog);
+    cmd.args(teile)
+        .arg("--worte")
+        .arg(&json)
+        .arg("--out")
+        .arg(mov)
+        .args(["--bild", "1080x1920", "--fps", "30", "--band", "--farbe", if tuerkis { "tuerkis" } else { "rot" }])
+        .args(["--dauer", &format!("{:.2}", (ende + 1.0).clamp(1.0, 180.0))])
+        .stdout(std::process::Stdio::null());
+    // malen kostet CPU (etwa 1 s je Wort, ein Kern) → nur eins gleichzeitig; Zeitlimit wächst mit der Wortzahl
+    let limit = (60 + 4 * woerter.len().min(MARKER_WORTE_MAX) as u64).min(900);
+    let res = {
+        let _platz = MALEN.lock().await;
+        crate::tiktok::run_cmd(cmd, "Marker-Untertitel", limit).await
+    };
+    let _ = tokio::fs::remove_file(&json).await;
+    match res {
+        Ok(()) if tokio::fs::metadata(mov).await.map(|m| m.len() > 0).unwrap_or(false) => true,
+        Ok(()) => false,
+        Err(e) => {
+            tracing::warn!("Marker-Untertitel nicht möglich (nehme die klassischen): {e}");
+            let _ = tokio::fs::remove_file(mov).await;
+            false
+        }
+    }
 }
 
 #[cfg(test)]
