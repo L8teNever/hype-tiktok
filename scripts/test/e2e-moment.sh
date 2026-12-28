@@ -16,6 +16,7 @@ if a[1:3] == ["auth", "status"]:
     print(json.dumps({"loggedIn": True})); sys.exit(0)
 model = a[a.index("--model") + 1]; prompt = sys.stdin.read()
 if model != "sonnet":
+    open("$T/haiku.txt", "a").write(prompt + "\n")
     ids = re.findall(r'"id": "([A-Za-z0-9]+)"', prompt)
     r = {"clips": [{"id": i, "interessant": True, "score": 8, "grund": "Vorfilter ok"} for i in ids]}
 else:
@@ -51,9 +52,14 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path.startswith("/users"): return self.send({"data": [{"id": "42"}]})
         if self.path.startswith("/games"): return self.send({"data": []})
+        if self.path.startswith("/videos"):  # Aufzeichnung 999 begann vor 5 Tagen
+            alt = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(T0 - 5 * 86400))
+            return self.send({"data": [{"id": "999", "created_at": alt, "duration": "3h0m0s", "title": "alt"}]})
         n["clips"] += 1
         data = [clip("SzeneA", 0, 30, 5), clip("SzeneB", 2, 30, 50), clip("SzeneC", 3, 60, 50), clip("Spaeter", 200, 30, 1),
                 clip("Weiter", 70, 30, 1)]  # 37 s nach Szene C: Nachbar, Sonnet entscheidet (sagt „gleich“)
+        # frisch geclippt, aber aus einem 5 Tage alten Stream → darf nirgends auftauchen
+        data.append(dict(clip("Uralt", 400, 30, 999), video_id="999", vod_offset=600))
         if n["clips"] >= 3:
             data.append(clip("SzeneE", 10, 30, 80))  # kommt erst im nächsten Poll – Szene hat schon einen Treffer
         self.send({"data": data, "pagination": {}})
@@ -95,7 +101,10 @@ assert sorted(hits) == [("Spaeter", 0), ("SzeneC", 4)], hits
 assert rec["SzeneA"] == ("SzeneC", False) and rec["SzeneB"] == ("SzeneC", False) and rec["SzeneE"] == ("SzeneC", False), rec
 assert rec["SzeneC"] == (None, True) and rec["Spaeter"] == (None, True), rec
 assert rec["Weiter"] == ("SzeneC", True), rec
+assert "Uralt" not in rec and all(h != "Uralt" for h, _ in hits), "Clip aus altem Stream wurde aufgenommen"
 ' || fail=1
+grep -q "1 Clips aus alten Streams übersprungen" "$T/server.log" || { echo "alter Stream nicht aussortiert"; fail=1; }
+grep -q "Uralt" "$T/haiku.txt" 2>/dev/null && { echo "Haiku hat den alten Clip gesehen"; fail=1; }
 echo "--- Sonnet-Prompts"
 n=$(grep -c "=====" "$T/sonnet.txt"); echo "Sonnet-Aufrufe: $n"; [ "$n" = 3 ] || fail=1
 # nur der Nachbar bekam die Liste – mit Sonnets eigener Beschreibung, ohne fremden Titel

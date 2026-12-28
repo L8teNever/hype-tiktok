@@ -18,6 +18,59 @@ use crate::App;
 
 /// so weit schauen wir pro Poll zurück (Clips tauchen in der API teils verzögert auf)
 const LOOKBACK_S: u64 = 6 * 3600;
+/// Clip aus einer Aufzeichnung, deren Szene beim Erstellen schon so lange her war → alter Stream, wird gar nicht erst angesehen
+const ALT_STREAM_S: u64 = 24 * 3600;
+
+/// Stammt der Clip aus einem alten Stream? (Szene = Beginn der Aufzeichnung + Stelle im Stream, verglichen mit der Erstellzeit)
+fn alter_stream(vod_start: u64, vod_offset: Option<f64>, erstellt: u64) -> bool {
+    let szene = vod_start + vod_offset.filter(|o| o.is_finite() && *o > 0.0).unwrap_or(0.0) as u64;
+    erstellt.saturating_sub(szene) > ALT_STREAM_S
+}
+
+/// Clips aus alten Streams (jemand clippt eine alte Aufzeichnung) aussortieren: sofort `seen`, kein Haiku, kein Verlauf.
+/// Ohne Aufzeichnung oder bei Twitch-Fehler bleibt der Clip (lieber einmal zu viel prüfen).
+async fn alte_streams_raus(app: &App, fresh: &mut Vec<Clip>) {
+    // Beginn je Aufzeichnung merken – ändert sich nie, spart Abfragen bei jedem Poll
+    static START: std::sync::Mutex<Option<HashMap<String, u64>>> = std::sync::Mutex::new(None);
+    let mut alt: Vec<String> = Vec::new();
+    for c in fresh.iter() {
+        if c.video_id.is_empty() || !c.video_id.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        let Some(erstellt) = parse_rfc3339(&c.created_at) else { continue };
+        let bekannt = START.lock().unwrap().as_ref().and_then(|m| m.get(&c.video_id).copied());
+        let start = match bekannt {
+            Some(s) => s,
+            None => match app.twitch.video(&app.cfg, &c.video_id).await {
+                Ok(v) => {
+                    let mut m = START.lock().unwrap();
+                    let m = m.get_or_insert_with(HashMap::new);
+                    if m.len() > 500 {
+                        m.clear();
+                    }
+                    m.insert(c.video_id.clone(), v.start);
+                    v.start
+                }
+                Err(_) => continue,
+            },
+        };
+        if alter_stream(start, c.vod_offset, erstellt) {
+            alt.push(c.id.clone());
+        }
+    }
+    if alt.is_empty() {
+        return;
+    }
+    tracing::info!("{} Clips aus alten Streams übersprungen", alt.len());
+    let now = now_unix();
+    {
+        let mut st = app.state.lock().unwrap();
+        for id in &alt {
+            st.seen.insert(id.clone(), now);
+        }
+    }
+    fresh.retain(|c| !alt.contains(&c.id));
+}
 /// höchstens so viele neue Clips pro Poll – der Rest kommt beim nächsten Mal
 const MAX_PER_POLL: usize = 60;
 /// so viele Clips pro Haiku-Aufruf
@@ -534,6 +587,7 @@ async fn poll(app: &App, settings: &Settings) -> anyhow::Result<()> {
     // auch durch die Schlange, damit nichts mehrfach durch den Vorfilter läuft
     fresh.sort_by(|a, b| b.created_at.cmp(&a.created_at));
     fresh.dedup_by(|a, b| a.id == b.id);
+    alte_streams_raus(app, &mut fresh).await;
     fresh.truncate(MAX_PER_POLL.min(MAX_SCHLANGE.saturating_sub(belegt)));
     // mehrere Clips derselben Szene: der beste (Views, Länge) wird zuerst geprüft, die anderen hängen sich dran
     crate::moment::beste_zuerst(&mut fresh);
@@ -1436,6 +1490,22 @@ mod tests {
         assert_eq!(geschwister_im_fenster(&[&ohne], &win), "");
         let anders = crate::video::Window { video_id: "777".into(), ..win };
         assert_eq!(geschwister_im_fenster(&[&a], &anders), "");
+    }
+
+    #[test]
+    fn alte_streams() {
+        let start = 1_000_000;
+        // Szene 1 h im Stream, 10 min später geclippt → aktuell
+        assert!(!alter_stream(start, Some(3600.0), start + 3600 + 600));
+        // 23 h nach der Szene noch okay, 3 Tage später nicht mehr
+        assert!(!alter_stream(start, Some(3600.0), start + 3600 + 23 * 3600));
+        assert!(alter_stream(start, Some(3600.0), start + 3600 + 3 * 86400));
+        // langer Stream: Szene in Stunde 30, direkt geclippt → aktuell, obwohl der Beginn lange her ist
+        assert!(!alter_stream(start, Some(30.0 * 3600.0), start + 30 * 3600 + 60));
+        // ohne/kaputte Stelle zählt der Beginn; Uhr-Versatz (Clip „vor“ der Szene) ist nie alt
+        assert!(alter_stream(start, None, start + 2 * 86400));
+        assert!(!alter_stream(start, Some(f64::NAN), start + 3600));
+        assert!(!alter_stream(start, Some(7200.0), start));
     }
 
     #[test]

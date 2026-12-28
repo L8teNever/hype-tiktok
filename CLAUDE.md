@@ -8,6 +8,8 @@
   Clips einer Szene darin nacheinander (sonst doppelte Treffer), neueste Szene zuerst, gleichzeitig höchstens Einstellung
   `parallel` (1–20, Standard 10). Clip mit gleicher Szene wie ein `unterwegs`-Clip → zurückstellen (nächster Poll, dann
   `als_doppelt`). Schlange max. `MAX_SCHLANGE`; Fehler → Pause (`VERSUCH_PAUSE_S`×n), nach `MAX_VERSUCHE` gilt er als gesehen.
+  Clips aus alten Streams (`alte_streams_raus`: Beginn der Aufzeichnung per Helix `/videos` + `vod_offset` liegt > `ALT_STREAM_S` = 24 h vor der
+  Erstellzeit) kommen direkt nach `seen` – kein Haiku, kein Verlauf; ohne Aufzeichnung/bei Twitch-Fehler bleibt der Clip.
   `Platz` (Drop) gibt den Platz immer frei. Oberfläche: `pruefung{aktiv,wartend}` in `/api/state`. Whisper (Prüfung und Untertitel)
   zusätzlich über `App.rechnen` (2 gleichzeitig, CPU); Untertitel/Zensur beim Posten NUR über NVIDIA (gehostet, `nvidia.rs`) oder den PC-Helfer, in dieser Reihenfolge (Server rechnet Whisper nie selbst; beides weg → Video ohne Untertitel und ohne Piep). Stream-Ausschnitt zum Ansehen: Zeitlimit 150 s (`VOD_ANSEHEN_S`).
   `tiktok.rs` (OAuth Login Kit, Token in `/data/tiktok.json`, Worker: yt-dlp → ffmpeg 9:16 → Upload),
