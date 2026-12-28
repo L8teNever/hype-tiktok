@@ -211,20 +211,81 @@ async function login(cookieFile, profile, shot) {
   }
 }
 
-/// Text in ein Eingabefeld von Studio (contenteditable) schreiben – vorhandenen Inhalt (Dateiname) ersetzen
+const TITEL = ["#title-textarea #textbox", "ytcp-social-suggestions-textbox#title-textarea [contenteditable='true']", "#title"];
+const BESCHREIBUNG = ["#description-textarea #textbox", "ytcp-social-suggestions-textbox#description-textarea [contenteditable='true']", "#description"];
+
+/// Vergleich ohne Rücksicht auf Leerraum (das Feld zeigt Umbrüche je nach Aufbau anders)
+const glatt = (t) => String(t || "").replace(/\s+/g, " ").trim();
+const inhalt = (box) => box.evaluate((el) => el.innerText ?? el.value ?? "").catch(() => "");
+
+/// Cursor ins Feld setzen: alles markieren (zum Ersetzen) oder ans Ende. Bleibt im Feld, auch wenn Studio den Fokus woanders hat.
+async function hinein(box, alles) {
+  await box.evaluate((el, alles) => {
+    el.focus();
+    if (typeof el.select === "function") {
+      if (alles) el.select();
+      else el.setSelectionRange(el.value.length, el.value.length);
+      return;
+    }
+    const r = document.createRange();
+    r.selectNodeContents(el);
+    if (!alles) r.collapse(false);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(r);
+  }, alles);
+}
+
+const imFeld = (box) => box.evaluate((el) => { const a = el.getRootNode().activeElement; return !!a && (a === el || el.contains(a)); }).catch(() => false);
+
+/// Warten, bis Studio das Feld fertig vorbelegt hat (Dateiname als Titel) – sonst überschreibt es unseren Text wieder
+async function ruhig(box, ms) {
+  let alt = null, seit = Date.now();
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    const t = await inhalt(box);
+    if (t !== alt) { alt = t; seit = Date.now(); }
+    else if (glatt(t) && Date.now() - seit >= 2000) return;
+    await sleep(400);
+  }
+}
+
+/// Text in ein Eingabefeld von Studio (contenteditable) schreiben – vorhandenen Inhalt (Dateiname) ersetzen.
+/// Danach nachlesen: steht nicht genau unser Text im Feld, noch einmal; sonst Abbruch (nie mit falschen Texten posten).
 async function fill(page, selectors, text, was) {
   const box = await waitFirst(page, selectors, 30000);
   if (!box) throw new Fehler("seite", `Feld „${was}“ nicht gefunden.`);
-  await box.click({ timeout: 10000 });
-  await page.keyboard.press("Control+A");
-  await page.keyboard.press("Delete");
   // Zeilen einzeln: eingefügte Umbrüche schluckt das Feld, die Eingabetaste nicht
   const zeilen = String(text || "").split("\n");
-  for (let i = 0; i < zeilen.length; i++) {
-    if (i) await page.keyboard.press("Enter");
-    if (zeilen[i]) await page.keyboard.insertText(zeilen[i]);
+  for (let versuch = 0; versuch < 3; versuch++) {
+    await box.click({ timeout: 10000 }).catch(() => {});
+    await hinein(box, true);
+    await page.keyboard.press("Delete");
+    for (let i = 0; i < zeilen.length; i++) {
+      // Studio holt den Fokus manchmal ins Titelfeld zurück → vor jedem Stück prüfen
+      if (!(await imFeld(box))) await hinein(box, false);
+      if (i) await page.keyboard.press("Enter");
+      if (zeilen[i]) await page.keyboard.insertText(zeilen[i]);
+    }
+    await sleep(700);
+    if (glatt(await inhalt(box)) === glatt(text)) return;
   }
-  await sleep(500);
+  throw new Fehler("seite", `Feld „${was}“ nimmt den Text nicht an (Inhalt stimmt nach dem Schreiben nicht).`);
+}
+
+/// Stehen Titel und Beschreibung noch richtig da? Studio setzt den Titel teils nachträglich auf den Dateinamen zurück.
+async function texteStimmen(page, titel, text) {
+  for (let runde = 0; runde < 2; runde++) {
+    const t = await first(page, TITEL), b = await first(page, BESCHREIBUNG);
+    if (!t || !b) throw new Fehler("seite", "Titel/Beschreibung nicht mehr gefunden.");
+    const tOk = glatt(await inhalt(t)) === glatt(titel), bOk = glatt(await inhalt(b)) === glatt(text);
+    if (tOk && bOk) return;
+    if (runde) break;
+    if (!tOk) await fill(page, TITEL, titel, "Titel");
+    if (!bOk) await fill(page, BESCHREIBUNG, text, "Beschreibung");
+    await sleep(1500);
+  }
+  throw new Fehler("seite", "Titel und Beschreibung bleiben nicht wie eingetragen – nicht gepostet.");
 }
 
 const FEHLER_TEXT = /(Daily upload limit reached|Tägliches Upload-Limit erreicht|Processing abandoned|Verarbeitung abgebrochen|Upload failed|Upload fehlgeschlagen|Invalid file format|Ungültiges Dateiformat)/i;
@@ -267,17 +328,25 @@ async function upload(jobFile, profile, shot) {
     if (!input) throw new Fehler("seite", "Kein Datei-Feld im Upload-Fenster gefunden.");
     await input.setInputFiles(job.video);
 
+    const titel = String(job.titel || "").slice(0, 100), text = String(job.text || "").slice(0, 4500);
     step = "titel";
-    await fill(page, ["#title-textarea #textbox", "ytcp-social-suggestions-textbox#title-textarea [contenteditable='true']", "#title"], String(job.titel || "").slice(0, 100), "Titel");
+    const tBox = await waitFirst(page, TITEL, 30000);
+    if (tBox) await ruhig(tBox, 15000);
+    await fill(page, TITEL, titel, "Titel");
     await meldung(page);
     step = "beschreibung";
-    await fill(page, ["#description-textarea #textbox", "ytcp-social-suggestions-textbox#description-textarea [contenteditable='true']", "#description"], String(job.text || "").slice(0, 4500), "Beschreibung");
+    await fill(page, BESCHREIBUNG, text, "Beschreibung");
+    step = "texte";
+    await texteStimmen(page, titel, text);
 
     // Pflichtangabe: nicht speziell für Kinder
     step = "kinder";
     await waehle(page, "VIDEO_MADE_FOR_KIDS_NOT_MFK", "Nicht für Kinder");
 
     // Details → Videoelemente → Prüfungen → Sichtbarkeit
+    step = "texte";
+    await texteStimmen(page, titel, text);
+
     step = "weiter";
     const SICHT = ["tp-yt-paper-radio-button[name='PRIVATE']", "[role='radio'][name='PRIVATE']", "input[type='radio'][name='PRIVATE']"];
     for (let i = 0; i < 6 && !(await first(page, SICHT)); i++) {

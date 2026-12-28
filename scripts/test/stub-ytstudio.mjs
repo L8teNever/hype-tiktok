@@ -1,6 +1,8 @@
 // Kleiner Nachbau des Upload-Fensters von YouTube Studio für Tests von youtube-web.mjs (YT_BASE_URL=http://127.0.0.1:9912).
 // Angemeldet ist, wer den Cookie SID=gut hat. Was veröffentlicht wurde, steht unter /log.
 // STUB_LIMIT=1 → nach der Dateiwahl „Daily upload limit reached“.
+// STUB_SPRUNG=1 → wie das echte Studio: beim ersten Tippen in die Beschreibung setzt es den Titel auf den Dateinamen zurück
+// und holt den Cursor an dessen Anfang (der Rest der Beschreibung landete sonst im Titel).
 import http from "node:http";
 
 const PORT = Number(process.env.STUB_PORT || 9912);
@@ -33,6 +35,16 @@ q('#f').onchange = () => {
   ${process.env.STUB_LIMIT === "1" ? "q('#prog').textContent = 'Daily upload limit reached'; return;" : ""}
   setTimeout(() => { q('#prog').textContent = 'Upload complete ... Processing will begin shortly'; fertig = true; q('#done-button').setAttribute('aria-disabled', 'false'); }, 3000);
 };
+${process.env.STUB_SPRUNG === "1" ? `{
+  const t = document.querySelectorAll('#textbox'); let war = false;
+  t[0].addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); });
+  t[1].addEventListener('input', () => {
+    if (war) return; war = true;
+    t[0].textContent = 'sample.tiktok'; t[0].focus();
+    const r = document.createRange(); r.selectNodeContents(t[0]); r.collapse(true);
+    const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
+  });
+}` : ""}
 document.querySelectorAll('[role=radio]').forEach(r => r.onclick = () => {
   r.parentElement.querySelectorAll('[role=radio]').forEach(o => o.setAttribute('aria-checked', 'false'));
   r.setAttribute('aria-checked', 'true');

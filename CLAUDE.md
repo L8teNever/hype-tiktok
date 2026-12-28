@@ -201,5 +201,8 @@
   „Tageslimit“ von YouTube → 6 h Pause, Sitzung weg → getrennt (Videos bleiben liegen). Knopf „▶ Zu YouTube“ am Treffer (`POST /api/hits/{id}/youtube`, `ytHit` in app.js): ohne TikTok – nimmt die fertige Video-Vorschau oder rendert über `fetch_and_render` (teilt sich `bild::VIDEO_SLOT`), legt den Auftrag mit `hand: true` in die Schlange (läuft auch bei „automatisch“ aus; Tageslimit/Sichtbarkeit wie sonst), Stand in `hand{id: {status, detail}}`; der Treffer bleibt stehen. Test: `YT_KNOPF=1 scripts/test/e2e-youtube.sh`. „Trennen“ bricht einen laufenden Upload ab (`ABBRUCH`, Skript läuft in eigener Prozessgruppe, `Gruppe` beendet sie). Regeln wie bei TikTok: Cookies nie loggen/zurückgeben,
   bei „privat“ abbrechen statt öffentlich, Erfolg nur bei eindeutigem Signal. Die Selektoren fürs echte Studio sind ungeprüft
   (nur gegen `scripts/test/stub-ytstudio.mjs` getestet). Test: `[YT_PRIVAT=1] scripts/test/e2e-youtube.sh`.
+  Titel/Beschreibung: `fill` wartet, bis Studio den Titel vorbelegt hat (`ruhig`), setzt den Cursor per Skript ins Feld, liest nach dem Schreiben
+  zurück und `texteStimmen` prüft beide Felder noch zweimal (Studio setzt den Titel sonst auf den Dateinamen zurück und zieht den Fokus dorthin →
+  Hashtags landeten im Titel); stimmt es nicht → Abbruch statt Post. Test: `STUB_SPRUNG=1 scripts/test/e2e-youtube.sh`.
 - Texte und Kommentare auf Deutsch.
 - Prüfen: `cargo build --locked` ohne Warnungen, `cargo test`; Oberfläche im Browser testen.
