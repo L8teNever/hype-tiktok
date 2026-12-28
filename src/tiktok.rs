@@ -391,6 +391,12 @@ fn naechster(app: &App) -> Option<(crate::twitch::Clip, bool)> {
     let web = crate::tiktok_web::connected(app);
     let max = tagesgrenze(app, web);
     let mut st = app.state.lock().unwrap();
+    // Auto-Modus: liegengebliebene Treffer ohne Auftrag (z. B. aus der Zeit mit vollem Limit oder vor dem Einschalten) nachholen
+    if bereit_app && st.settings.tiktok_auto {
+        for h in st.hits.iter_mut().filter(|h| h.tiktok.is_none()) {
+            h.tiktok = Some(pipeline::TikTokJob { auto: true, ..pipeline::TikTokJob::new("wartet", "automatisch nachgeholt – Endkontrolle vor dem Posten") });
+        }
+    }
     let status = |h: &pipeline::Entry, s: &[&str]| h.tiktok.as_ref().is_some_and(|j| s.contains(&j.status.as_str()));
     let sofort = st.hits.iter().rev().position(|h| h.tiktok.as_ref().is_some_and(|j| j.status == "wartet" && j.sofort));
     let nr = match sofort {

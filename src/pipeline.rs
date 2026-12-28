@@ -845,13 +845,10 @@ fn eintragen(app: &App, settings: &Settings, entry: Entry) {
     st.seen.insert(entry.clip.id.clone(), now_unix());
     if entry.hit {
         let mut hit = entry.clone();
-        // automatisch zu TikTok, solange das Tageslimit nicht erreicht ist
+        // automatisch zu TikTok – auch bei vollem Tageslimit: der Worker wartet dann, bis wieder Platz ist
         if settings.tiktok_auto && crate::tiktok::ready(app) {
-            let queued = st.hits.iter().filter(|h| h.tiktok.as_ref().is_some_and(|j| j.busy())).count() as u32;
-            if crate::tiktok::uploads_last_day(&st) + queued < settings.tiktok_max_day {
-                hit.tiktok = Some(TikTokJob { auto: true, ..TikTokJob::new("wartet", "automatisch eingereiht – Endkontrolle vor dem Posten") });
-                app.tiktok_wake.notify_one();
-            }
+            hit.tiktok = Some(TikTokJob { auto: true, ..TikTokJob::new("wartet", "automatisch eingereiht – Endkontrolle vor dem Posten") });
+            app.tiktok_wake.notify_one();
         }
         let mut m = crate::moment::Moment::mit_schnitt(&entry.clip, hit.stage2.as_ref().and_then(|v| v.schnitt.as_ref()));
         m.grund = hit.stage2.as_ref().and_then(|v| crate::abnahme::clean_lehre(&v.grund)).unwrap_or_default();

@@ -128,7 +128,8 @@
   `DELETE /api/streamer/{kanal}/{nr}`. Test: `scripts/test/e2e-streamer.sh`.
 - TikTok-Worker (`tiktok::run_worker`): `VORBEREITER` (3) Schleifen bereiten gleichzeitig vor (`naechster` markiert unter dem Lock als
   `laedt` → `vorbereiten`: laden, kürzen, rendern, Endkontrolle → Status `bereit`), EIN `hochlader` postet nacheinander (nie zwei Uploads
-  gleichzeitig). Höchstens `BEREIT_MAX` (2) fertige Videos auf Vorrat; Tageslimit zählt Hochgeladenes + alles in Arbeit; „Jetzt posten“
+  gleichzeitig). Auto-Modus: neue Treffer werden immer eingereiht (auch bei vollem Limit, der Worker wartet dann), und `naechster` holt
+  Treffer ohne Auftrag nach (abgelehnte bleiben abgelehnt). Höchstens `BEREIT_MAX` (2) fertige Videos auf Vorrat; Tageslimit zählt Hochgeladenes + alles in Arbeit; „Jetzt posten“
   geht an beidem vorbei. Dateien je Clip `work/render/<id>.src.mp4`/`.tiktok.mp4`; nach Neustart alles Angefangene zurück auf `wartet`.
 - Hochgeladen (`pipeline::UPLOADED`) → `sweep_posted` nimmt den Treffer aus `hits` (nach jedem Upload und beim Start),
   merkt ihn in `posted` (7 Tage, zählt fürs Tageslimit `uploads_last_day`) und hängt den Job an den Verlauf-Eintrag.
