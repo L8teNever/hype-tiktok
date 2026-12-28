@@ -66,7 +66,8 @@ $("claude-btn").onclick = () => go("#/claude");
 $("auto-btn").onclick = async () => {
   const s = (state.data && state.data.settings) || {};
   const an = !s.tiktok_auto;
-  if (an && !confirm(s.tiktok_privat ? "Auto-Modus einschalten? Neue Treffer werden nach Opus-Kontrolle als „Nur ich“ gepostet."
+  if (an && !confirm(s.nur_youtube ? "Auto-Modus einschalten? Neue Treffer gehen nach Opus-Kontrolle nur zu YouTube, nicht zu TikTok."
+    : s.tiktok_privat ? "Auto-Modus einschalten? Neue Treffer werden nach Opus-Kontrolle als „Nur ich“ gepostet."
     : "Auto-Modus einschalten? Neue Treffer werden nach Opus-Kontrolle ÖFFENTLICH gepostet.")) return;
   try {
     state.data = await api("/settings", { method: "PUT", body: { tiktok_auto: an } });
@@ -194,7 +195,9 @@ const abgelehnt = (h) => !!h.tiktok && h.tiktok.status === "abgelehnt";
 function renderHits() {
   const alle = state.data.hits || [];
   // von der Endkontrolle abgelehnte Treffer haben einen eigenen Reiter
-  zeichneKarten("hits", alle.filter((h) => !abgelehnt(h)));
+  // „Nur YouTube“: was dort schon hochgeladen ist, steht unter „Gepostet“
+  const aufYt = (h) => !!h.tiktok && h.tiktok.status === "youtube" && ytLage(h.clip.id).art === "fertig";
+  zeichneKarten("hits", alle.filter((h) => !abgelehnt(h) && !aufYt(h)));
   zeichneKarten("rejected", alle.filter(abgelehnt));
 }
 function zeichneKarten(wo, hits) {
@@ -237,11 +240,11 @@ function zeichneKarten(wo, hits) {
 const TT_LABEL = { wartet: "wartet", laedt: "lädt Clip", schneidet: "schneidet", hochladen: "lädt hoch",
   im_postfach: "im TikTok-Postfach", hochgeladen: "hochgeladen", gepostet: "gepostet",
   gepostet_privat: "gepostet (Nur ich)", fehler: "Fehler",
-  prueft: "Opus prüft", bereit: "fertig, gleich dran", abgelehnt: "abgelehnt" };
+  prueft: "Opus prüft", bereit: "fertig, gleich dran", abgelehnt: "abgelehnt", youtube: "ausgelassen (nur YouTube)" };
 // Icon je Status (Namen aus web/icons.svg)
 const TT_ICON = { wartet: "hourglass_empty", laedt: "download", schneidet: "content_cut", hochladen: "upload",
   im_postfach: "check_circle", hochgeladen: "check_circle", gepostet: "check_circle", gepostet_privat: "lock", fehler: "warning",
-  prueft: "search", bereit: "inventory_2", abgelehnt: "block" };
+  prueft: "search", bereit: "inventory_2", abgelehnt: "block", youtube: "smart_display" };
 const ttIcon = (st) => (TT_ICON[st] ? ic(TT_ICON[st]) + " " : "");
 
 // eigener Schnitt aus dem Stream: der wird statt des Clips gepostet
@@ -438,7 +441,7 @@ function ttButton(h) {
     const web = (tt.web || {}).connected;
     return `<button class="tt-go" data-tt="${esc(h.clip.id)}"${web ? ' data-sofort="1"' : ""} title="Ohne Endkontrolle posten, kommt als Nächstes dran">${ic("bolt")}Trotzdem posten</button>`;
   }
-  const label = j ? (j.status === "fehler" ? ic("refresh") + "Nochmal" : ic("upload") + "Erneut posten") : ic("upload") + "Zu TikTok";
+  const label = j && j.status !== "youtube" ? (j.status === "fehler" ? ic("refresh") + "Nochmal" : ic("upload") + "Erneut posten") : ic("upload") + "Zu TikTok";
   return `<button class="tt-go" data-tt="${esc(h.clip.id)}" title="${(state.data.settings || {}).tiktok_privat ? "Zu TikTok posten (Nur ich)" : "Öffentlich auf TikTok posten"}">${label}</button>`;
 }
 
@@ -499,6 +502,7 @@ function renderTikTok() {
   $("auto-btn").classList.toggle("on", !!s.tiktok_auto);
   $("auto-btn").classList.toggle("on", !!s.tiktok_auto);
   $("s-tt-privat").checked = s.tiktok_privat === true;
+  $("s-tt-nuryt").checked = s.nur_youtube === true;
   $("s-tt-ut").checked = s.untertitel !== false;
   if (document.activeElement !== $("s-tt-stil")) $("s-tt-stil").value = s.untertitel_stil || "marker_rot";
   $("s-tt-hook").checked = s.hook !== false;
@@ -1025,7 +1029,7 @@ function renderPosted() {
     } else if (!z.tt && z.yt) {
       const h = (state.data.hits || []).find((x) => sauber(x.clip.id) === z.id);
       const st = h && h.tiktok ? h.tiktok.status : "";
-      if (h && (!st || st === "fehler" || st === "abgelehnt")) nach = `<button class="tt-go" data-tt="${esc(h.clip.id)}" data-sofort="1" title="Diesen Clip als Nächstes auch auf TikTok posten (ohne Endkontrolle)">${ic("music_note")}Auch zu TikTok</button>`;
+      if (h && (!st || st === "fehler" || st === "abgelehnt" || st === "youtube")) nach = `<button class="tt-go" data-tt="${esc(h.clip.id)}" data-sofort="1" title="Diesen Clip als Nächstes auch auf TikTok posten (ohne Endkontrolle)">${ic("music_note")}Auch zu TikTok</button>`;
       else if (h) nach = `<span class="fehlt">TikTok: ${esc(TT_LABEL[st] || st)}</span>`;
     }
     const info = [z.channel, z.tt ? (TT_LABEL[z.tt.status] || z.tt.status) : "", z.tt ? z.tt.detail : ""].filter(Boolean).map(esc).join(" · ");
@@ -1124,13 +1128,14 @@ function fillSettings() {
 }
 $("settings").oninput = () => { state.settingsDirty = true; };
 // TikTok-Einstellungen speichern sofort
-["s-tt-auto", "s-tt-max", "s-tt-privat", "s-tt-ut", "s-tt-hook", "s-tt-outro", "s-tt-spoiler", "s-tt-duo", "s-tt-zensur", "s-tt-hw", "s-tt-stil"].forEach((id) => {
+["s-tt-auto", "s-tt-nuryt", "s-tt-max", "s-tt-privat", "s-tt-ut", "s-tt-hook", "s-tt-outro", "s-tt-spoiler", "s-tt-duo", "s-tt-zensur", "s-tt-hw", "s-tt-stil"].forEach((id) => {
   $(id).onchange = async () => {
     try {
       state.data = await api("/settings", { method: "PUT", body: {
         tiktok_auto: $("s-tt-auto").checked,
         tiktok_max_day: Math.min(500, Math.max(1, Number($("s-tt-max").value) || 3)),
         tiktok_privat: $("s-tt-privat").checked,
+        nur_youtube: $("s-tt-nuryt").checked,
         untertitel: $("s-tt-ut").checked,
         untertitel_stil: $("s-tt-stil").value,
         outro: $("s-tt-outro").checked,

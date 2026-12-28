@@ -269,6 +269,56 @@ pub async fn einreihen(app: &App, clip: &crate::twitch::Clip, video: &FsPath) {
     }
 }
 
+/// So viele Videos dürfen bei „Nur YouTube“ auf den Upload warten, bevor nichts Neues mehr vorbereitet wird.
+const VORRAT: usize = 3;
+
+/// „Nur YouTube“: ist gerade Platz für ein weiteres Video? Sonst der Grund (steht dann am wartenden Treffer).
+pub fn platz(app: &App) -> Result<(), String> {
+    let s = load(app);
+    if !s.verbunden {
+        return Err("YouTube ist nicht verbunden – geht weiter, sobald du angemeldet bist".into());
+    }
+    if PAUSE_BIS.load(Ordering::Relaxed) > now_unix() {
+        return Err("YouTube meldet ein Tageslimit – Pause, geht später automatisch weiter".into());
+    }
+    let max = s.max_day.clamp(1, MAX_PER_DAY) as usize;
+    let schlange = auftraege(app).len();
+    if heute(&s) + schlange >= max {
+        return Err(format!("YouTube-Tageslimit erreicht ({max} in 24 h) – geht später automatisch weiter"));
+    }
+    if schlange >= VORRAT {
+        return Err("YouTube lädt noch hoch – geht gleich weiter".into());
+    }
+    Ok(())
+}
+
+/// „Nur YouTube“: fertiges Video statt zu TikTok in die YouTube-Schlange (läuft auch, wenn „automatisch“ dort aus ist)
+pub async fn uebergeben(app: &App, clip: &crate::twitch::Clip, video: &FsPath) -> anyhow::Result<()> {
+    let s = load(app);
+    let id = sicher(&clip.id);
+    anyhow::ensure!(!id.is_empty(), "Clip-ID unbrauchbar");
+    anyhow::ensure!(s.verbunden, "nicht verbunden");
+    anyhow::ensure!(!s.posts.iter().any(|p| p.id == id), "ist dort schon hochgeladen");
+    anyhow::ensure!(auftraege(app).len() < MAX_SCHLANGE, "Schlange voll");
+    anyhow::ensure!(video.exists(), "fertiges Video fehlt");
+    let (titel, text) = texte(clip, &idee(app, &clip.id));
+    let d = queue_dir(app);
+    let res = async {
+        tokio::fs::create_dir_all(&d).await?;
+        tokio::fs::copy(video, d.join(format!("{id}.mp4"))).await?;
+        let a = Auftrag { id: id.clone(), titel, text, at: now_unix(), versuche: 0, hand: true };
+        tokio::fs::write(d.join(format!("{id}.json")), serde_json::to_string(&a)?).await?;
+        anyhow::Ok(())
+    }
+    .await;
+    if res.is_err() {
+        weg(app, &id);
+    }
+    res?;
+    WECKER.notify_one();
+    Ok(())
+}
+
 /// Ein eigener Worker: lädt die vorgemerkten Videos nacheinander hoch
 pub async fn run_worker(app: App) {
     // Reste eines abgebrochenen Renderns für den Knopf (Neustart mittendrin)

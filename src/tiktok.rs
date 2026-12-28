@@ -390,9 +390,12 @@ fn naechster(app: &App) -> Option<(crate::twitch::Clip, bool)> {
     let bereit_app = ready(app);
     let web = crate::tiktok_web::connected(app);
     let max = tagesgrenze(app, web);
+    // „Nur YouTube“: ob dort gerade Platz ist (vor der Sperre gefragt, liest Dateien)
+    let yt_platz = crate::youtube_web::platz(app);
     let mut st = app.state.lock().unwrap();
+    let nur_yt = st.settings.nur_youtube;
     // Auto-Modus: liegengebliebene Treffer ohne Auftrag (z. B. aus der Zeit mit vollem Limit oder vor dem Einschalten) nachholen
-    if bereit_app && st.settings.tiktok_auto {
+    if (bereit_app || nur_yt) && st.settings.tiktok_auto {
         for h in st.hits.iter_mut().filter(|h| h.tiktok.is_none()) {
             h.tiktok = Some(pipeline::TikTokJob { auto: true, ..pipeline::TikTokJob::new("wartet", "automatisch nachgeholt – Endkontrolle vor dem Posten") });
         }
@@ -403,7 +406,18 @@ fn naechster(app: &App) -> Option<(crate::twitch::Clip, bool)> {
         Some(n) => n,
         None => {
             let n = st.hits.iter().rev().position(|h| status(h, &["wartet"]))?;
-            if !bereit_app {
+            // automatischer Auftrag bei „Nur YouTube“: es zählen Verbindung, Schlange und Tageslimit von YouTube
+            if nur_yt && st.hits.iter().rev().nth(n).and_then(|h| h.tiktok.as_ref()).is_some_and(|j| j.auto) {
+                if st.hits.iter().filter(|h| status(h, &["bereit"])).count() >= BEREIT_MAX {
+                    return None;
+                }
+                if let Err(text) = &yt_platz {
+                    if let Some(j) = st.hits.iter_mut().rev().nth(n).and_then(|h| h.tiktok.as_mut()).filter(|j| &j.detail != text) {
+                        j.detail = text.clone();
+                    }
+                    return None;
+                }
+            } else if !bereit_app {
                 // unten als Fehler vermerkt
             } else if st.hits.iter().filter(|h| status(h, &["bereit"])).count() >= BEREIT_MAX {
                 return None;
@@ -423,7 +437,7 @@ fn naechster(app: &App) -> Option<(crate::twitch::Clip, bool)> {
     let h = st.hits.iter_mut().rev().nth(nr)?;
     let j = h.tiktok.as_mut()?;
     j.at = now_unix();
-    if !bereit_app {
+    if !bereit_app && !(nur_yt && j.auto) {
         j.status = "fehler".into();
         j.detail = "TikTok ist nicht verbunden".into();
         return None;
@@ -469,17 +483,31 @@ async fn hochlader(app: App) {
             let bereit = |h: &&pipeline::Entry, sofort: bool| h.tiktok.as_ref().is_some_and(|j| j.status == "bereit" && (!sofort || j.sofort));
             // „Jetzt posten“ zuerst (im Browser-Modus am Tageslimit vorbei), sonst das älteste
             let voll = uploads_last_day(&st) >= max;
+            // automatische Aufträge bei „Nur YouTube“ gehen nicht zu TikTok (dessen Limit zählt dann nicht)
+            let nur_yt = st.settings.nur_youtube;
+            let zu_yt = |h: &&pipeline::Entry| nur_yt && h.tiktok.as_ref().is_some_and(|j| j.auto && !j.sofort);
             st.hits
                 .iter()
                 .rev()
                 .find(|h| bereit(h, true) && (web || !voll))
-                .or_else(|| st.hits.iter().rev().find(|h| bereit(h, false) && !voll))
-                .map(|h| h.clip.clone())
+                .or_else(|| st.hits.iter().rev().find(|h| bereit(h, false) && (!voll || zu_yt(h))))
+                .map(|h| (h.clip.clone(), zu_yt(&h)))
         };
-        let Some(clip) = next else {
+        let Some((clip, nur_yt)) = next else {
             let _ = tokio::time::timeout(Duration::from_secs(30), BEREIT.notified()).await;
             continue;
         };
+        // „Nur YouTube“: das fertige Video geht an den YouTube-Worker, TikTok bekommt nichts
+        if nur_yt {
+            match crate::youtube_web::uebergeben(&app, &clip, &dateien(&app, &clip.id).1).await {
+                Ok(()) => set_job(&app, &clip.id, "youtube", "an YouTube übergeben – nicht auf TikTok gepostet"),
+                Err(e) => set_job(&app, &clip.id, "fehler", &format!("YouTube: {e:#}")),
+            }
+            aufraeumen(&app, &clip.id).await;
+            pipeline::save_state(&app);
+            app.tiktok_wake.notify_one();
+            continue;
+        }
         match hochladen(&app, &clip).await {
             Ok((status, detail)) => {
                 FAILS.store(0, Ordering::Relaxed);

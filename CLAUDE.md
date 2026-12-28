@@ -199,6 +199,12 @@
 - „⚡ Jetzt posten“ an wartenden Treffern: `POST /api/hits/{id}/tiktok?sofort=1` → `TikTokJob.sofort` (auto aus, also ohne
   Endkontrolle wie der Knopf): Worker nimmt ihn zuerst und ignoriert das Tageslimit (nur Browser-Modus; API-Grenze ist TikToks).
 - Einstellung `tiktok_privat` (Standard aus): aus = der TikTok-Knopf postet öffentlich, an = „Nur ich“. `tiktok_auto` bleibt aus.
+- Einstellung `nur_youtube` (Standard aus, Schalter „Nur auf YouTube posten“, Wunsch des Nutzers für die Zeit einer TikTok-Sperre): automatische
+  Aufträge (`TikTokJob.auto`) laufen wie sonst durch Vorbereiten und Endkontrolle, der `hochlader` gibt das fertige Video dann aber über
+  `youtube_web::uebergeben` (Auftrag mit `hand: true`) an den YouTube-Worker statt an TikTok → Job-Status `youtube` (nicht in `UPLOADED`, zählt
+  nicht fürs TikTok-Limit; Treffer bleibt stehen, damit „Auch zu TikTok“ später geht; die Oberfläche zeigt ihn nach dem Upload nur noch unter
+  „Gepostet“). `naechster` fragt dafür `youtube_web::platz` (verbunden, keine Limit-Pause, Tageslimit, höchstens `VORRAT` 3 in der Schlange)
+  statt TikToks Tagesgrenze; kein Platz → Auftrag wartet mit dem Grund. Die TikTok-Knöpfe (nicht `auto`) posten weiter zu TikTok.
 - Outro (Einstellung `outro`, Standard an): `assets/outro.mp4` liegt im Image als `/opt/hype/outro.mp4` (`OUTRO_FILE`, leer = keins).
   `tiktok::render` hängt es per `concat` an (beide Teile 1080×1920/30 fps/yuv420p, Ton 44,1 kHz Stereo; ohne Ton im Clip
   bzw. Outro → Stille), Hauptteil dann auf 180 s minus Outro gekürzt. Die Endkontrolle (`abnahme.rs`) schaut nur den Hauptteil an.

@@ -105,6 +105,9 @@ pub struct Settings {
     /// Browser-Upload: als „Nur ich“ posten (Standard aus: der TikTok-Knopf postet öffentlich)
     #[serde(default)]
     pub tiktok_privat: bool,
+    /// Auto-Modus postet nur auf YouTube, nicht auf TikTok (z. B. solange das TikTok-Konto eingeschränkt ist)
+    #[serde(default)]
+    pub nur_youtube: bool,
     /// Untertitel (whisper) ins Video brennen
     #[serde(default = "default_true")]
     pub untertitel: bool,
@@ -464,6 +467,7 @@ impl PipelineState {
                 tiktok_auto: false,
                 tiktok_max_day: default_tiktok_max(),
                 tiktok_privat: false,
+                nur_youtube: false,
                 untertitel: true,
                 zensieren: true,
                 helfer_whisper: false,
@@ -916,8 +920,9 @@ fn eintragen(app: &App, settings: &Settings, entry: Entry) {
     st.seen.insert(entry.clip.id.clone(), now_unix());
     if entry.hit {
         let mut hit = entry.clone();
-        // automatisch zu TikTok – auch bei vollem Tageslimit: der Worker wartet dann, bis wieder Platz ist
-        if settings.tiktok_auto && crate::tiktok::ready(app) {
+        // automatisch zu TikTok – auch bei vollem Tageslimit: der Worker wartet dann, bis wieder Platz ist.
+        // „Nur YouTube“: immer einreihen, der Worker wartet dann auf YouTube
+        if settings.tiktok_auto && (settings.nur_youtube || crate::tiktok::ready(app)) {
             hit.tiktok = Some(TikTokJob { auto: true, ..TikTokJob::new("wartet", "automatisch eingereiht – Endkontrolle vor dem Posten") });
             app.tiktok_wake.notify_one();
         }
@@ -1310,6 +1315,7 @@ pub struct SettingsBody {
     tiktok_auto: Option<bool>,
     tiktok_max_day: Option<u32>,
     tiktok_privat: Option<bool>,
+    nur_youtube: Option<bool>,
     untertitel: Option<bool>,
     outro: Option<bool>,
     spoiler_intro: Option<bool>,
@@ -1363,6 +1369,9 @@ pub async fn put_settings(State(app): State<App>, Json(body): Json<SettingsBody>
         }
         if let Some(p) = body.tiktok_privat {
             s.tiktok_privat = p;
+        }
+        if let Some(n) = body.nur_youtube {
+            s.nur_youtube = n;
         }
         if let Some(u) = body.untertitel {
             s.untertitel = u;
