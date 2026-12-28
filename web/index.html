@@ -3,15 +3,22 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0b0b0f">
+  <meta name="theme-color" content="#211f26">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="hype-tiktok">
+  <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
+  <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
+  <link rel="apple-touch-icon" href="/icon-192.png">
   <title>hype-tiktok · Clip-Scout</title>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
+  <!--ICONS-->
   <!-- Passwort (nur wenn APP_PASSWORD gesetzt) -->
   <section id="lock" class="screen center hidden">
     <form id="lock-form" class="card narrow">
-      <div class="brand big"><span class="logo">▶</span>hype<span>tiktok</span></div>
+      <div class="brand big"><span class="logo"><svg class="ms" aria-hidden="true"><use href="#i-play_arrow"/></svg></span>hype<span>tiktok</span></div>
       <p class="muted">Clip-Scout ist gesperrt.</p>
       <input id="lock-pw" type="password" placeholder="Passwort" autocomplete="current-password">
       <button>Entsperren</button>
@@ -22,19 +29,19 @@
   <section id="app" class="screen hidden">
     <header>
       <div class="bar">
-        <div class="brand"><span class="logo">▶</span>hype<span>tiktok</span></div>
+        <div class="brand"><span class="logo"><svg class="ms" aria-hidden="true"><use href="#i-play_arrow"/></svg></span>hype<span>tiktok</span></div>
         <div id="status" class="status"></div>
         <div class="actions">
-          <button id="poll" class="ghost" title="Kanäle jetzt nach neuen Clips durchsuchen">↻ <span class="lbl">Jetzt prüfen</span></button>
+          <button id="poll" class="ghost" title="Kanäle jetzt nach neuen Clips durchsuchen"><svg class="ms" aria-hidden="true"><use href="#i-refresh"/></svg><span class="lbl">Jetzt prüfen</span></button>
           <button id="auto-btn" class="ghost" title="Auto-Modus: neue Treffer automatisch zu TikTok (mit Opus-Endkontrolle)"></button>
         </div>
       </div>
       <nav class="tabs">
-        <button data-tab="hits" class="active"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.6 6.6 19.5l1.2-6L3.3 9.3l6.1-.7z"/></svg><span>Treffer</span><span id="hit-count" class="count"></span></button>
-        <button data-tab="posted"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9 9 9 0 0 1 9 9zM8 12.5l2.8 2.8L16 9.8"/></svg><span>Gepostet</span><span id="posted-count" class="count ok"></span></button>
-        <button data-tab="rejected"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9 9 9 0 0 1 9 9zM6 6l12 12"/></svg><span>Abgelehnt</span><span id="rejected-count" class="count grau"></span></button>
-        <button data-tab="recent"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7v5l3 2M21 12a9 9 0 1 1-9-9 9 9 0 0 1 9 9z"/></svg><span>Verlauf</span></button>
-        <button data-tab="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg><span>Einstellungen</span></button>
+        <button data-tab="hits" class="active"><span class="ind"><svg class="ms an" aria-hidden="true"><use href="#i-star-fill"/></svg><svg class="ms aus" aria-hidden="true"><use href="#i-star"/></svg><span id="hit-count" class="count"></span></span><span>Treffer</span></button>
+        <button data-tab="posted"><span class="ind"><svg class="ms an" aria-hidden="true"><use href="#i-check_circle-fill"/></svg><svg class="ms aus" aria-hidden="true"><use href="#i-check_circle"/></svg><span id="posted-count" class="count ok"></span></span><span>Gepostet</span></button>
+        <button data-tab="rejected"><span class="ind"><svg class="ms" aria-hidden="true"><use href="#i-block"/></svg><span id="rejected-count" class="count grau"></span></span><span>Abgelehnt</span></button>
+        <button data-tab="recent"><span class="ind"><svg class="ms" aria-hidden="true"><use href="#i-history"/></svg></span><span>Verlauf</span></button>
+        <button data-tab="settings"><span class="ind"><svg class="ms an" aria-hidden="true"><use href="#i-settings-fill"/></svg><svg class="ms aus" aria-hidden="true"><use href="#i-settings"/></svg></span><span>Einstellungen</span></button>
       </nav>
     </header>
 
@@ -74,29 +81,29 @@
     <main>
       <div id="tab-hits" class="tab">
         <div id="hits" class="grid"></div>
-        <p id="hits-empty" class="empty hidden"><span class="empty-icon">🎬</span>Noch keine Treffer. Sobald Haiku <em>und</em> Sonnet einen neuen Clip spannend finden, taucht er hier auf.</p>
+        <p id="hits-empty" class="empty hidden"><span class="empty-icon"><svg class="ms" aria-hidden="true"><use href="#i-movie"/></svg></span>Noch keine Treffer. Sobald Haiku <em>und</em> Sonnet einen neuen Clip spannend finden, taucht er hier auf.</p>
       </div>
 
       <div id="tab-posted" class="tab hidden">
         <p class="muted intro">Alles, was in den letzten 7 Tagen gepostet wurde – mit dem Hinweis, ob es auf TikTok, auf YouTube oder auf beiden ist.</p>
         <div id="posted" class="list"></div>
-        <p id="posted-empty" class="empty hidden"><span class="empty-icon">📭</span>Noch nichts gepostet.</p>
+        <p id="posted-empty" class="empty hidden"><span class="empty-icon"><svg class="ms" aria-hidden="true"><use href="#i-inbox"/></svg></span>Noch nichts gepostet.</p>
       </div>
 
       <div id="tab-rejected" class="tab hidden">
-        <p class="muted intro">Diese Treffer hat die Endkontrolle abgelehnt. Mit „⚡ Trotzdem posten“ gehen sie ohne Kontrolle raus.</p>
+        <p class="muted intro">Diese Treffer hat die Endkontrolle abgelehnt. Mit „Trotzdem posten“ gehen sie ohne Kontrolle raus.</p>
         <div id="rejected" class="grid"></div>
-        <p id="rejected-empty" class="empty hidden"><span class="empty-icon">👍</span>Nichts abgelehnt.</p>
+        <p id="rejected-empty" class="empty hidden"><span class="empty-icon"><svg class="ms" aria-hidden="true"><use href="#i-thumb_up"/></svg></span>Nichts abgelehnt.</p>
       </div>
 
       <div id="tab-recent" class="tab hidden">
-        <p class="muted intro">Die letzten bewerteten Clips – links Vorfilter (Haiku), daneben gründliche Prüfung (Sonnet). ✓ = Ja, ✗ = Nein, · = nicht geprüft. Nur ✓ ✓ landet bei Treffer.</p>
+        <p class="muted intro">Die letzten bewerteten Clips – links Vorfilter (Haiku), daneben gründliche Prüfung (Sonnet). <svg class="ms" aria-hidden="true"><use href="#i-check"/></svg> = Ja, <svg class="ms" aria-hidden="true"><use href="#i-close"/></svg> = Nein, <svg class="ms" aria-hidden="true"><use href="#i-remove"/></svg> = nicht geprüft. Nur zweimal Ja landet bei Treffer.</p>
         <div id="recent" class="list"></div>
       </div>
 
       <div id="tab-settings" class="tab hidden">
         <form id="settings" class="card">
-          <h3 class="sec"><span class="ic">📺</span>Kanäle &amp; Prüfung</h3>
+          <h3 class="sec"><span class="ic"><svg class="ms" aria-hidden="true"><use href="#i-live_tv"/></svg></span>Kanäle &amp; Prüfung</h3>
           <label>Twitch-Kanäle <small>(einer pro Zeile, Name oder Link)</small>
             <textarea id="s-channels" rows="4" placeholder="papaplatte&#10;https://twitch.tv/montanablack88"></textarea>
           </label>
@@ -117,7 +124,7 @@
           </div>
         </form>
         <div class="card">
-          <h3 class="sec"><span class="ic">🎵</span>TikTok</h3>
+          <h3 class="sec"><span class="ic"><svg class="ms" aria-hidden="true"><use href="#i-music_note"/></svg></span>TikTok</h3>
           <p id="ttw-info" class="muted"></p>
           <div id="ttw-form">
             <label>Login-Cookie deines Clip-Kontos
@@ -176,7 +183,7 @@
           </details>
         </div>
         <div class="card">
-          <h3 class="sec"><span class="ic">🛡️</span>VPN nach Hause <small>WireGuard</small></h3>
+          <h3 class="sec"><span class="ic"><svg class="ms" aria-hidden="true"><use href="#i-vpn_lock"/></svg></span>VPN nach Hause <small>WireGuard</small></h3>
           <p id="vpn-info" class="muted">Lädt …</p>
           <div id="vpn-form">
             <label>WireGuard-Konfiguration (aus der FritzBox)
@@ -202,7 +209,7 @@
           </div>
         </div>
         <div class="card">
-          <h3 class="sec"><span class="ic">🖥️</span>PC-Helfer <small>Rendern &amp; Whisper am PC</small></h3>
+          <h3 class="sec"><span class="ic"><svg class="ms" aria-hidden="true"><use href="#i-computer"/></svg></span>PC-Helfer <small>Rendern &amp; Whisper am PC</small></h3>
           <p id="helfer-info" class="muted">Lädt …</p>
           <label>Schlüssel für den Helfer
             <input id="helfer-token" type="text" readonly autocomplete="off" spellcheck="false">
@@ -210,7 +217,7 @@
           <div class="row wrap tt-row">
             <button id="helfer-copy" class="ghost">Kopieren</button>
             <button id="helfer-neu" class="ghost danger">Neuer Schlüssel</button>
-            <a class="btn ghost" href="https://github.com/L8teNever/hype-tiktok/releases/download/helfer/hype-helfer.exe">⬇ hype-helfer.exe</a>
+            <a class="btn ghost" href="https://github.com/L8teNever/hype-tiktok/releases/download/helfer/hype-helfer.exe"><svg class="ms" aria-hidden="true"><use href="#i-download"/></svg>hype-helfer.exe</a>
           </div>
           <details class="howto">
             <summary>So richtest du den PC ein</summary>
@@ -224,7 +231,7 @@
           </details>
         </div>
         <div class="card">
-          <h3 class="sec"><span class="ic">▶️</span>YouTube Shorts</h3>
+          <h3 class="sec"><span class="ic"><svg class="ms" aria-hidden="true"><use href="#i-smart_display"/></svg></span>YouTube Shorts</h3>
           <p id="yt-info" class="muted">Lädt …</p>
           <div id="yt-form">
             <label>Cookies deines Clip-Kanals
@@ -254,13 +261,13 @@
           <ul id="yt-letzte" class="lehren"></ul>
         </div>
         <div class="card">
-          <h3 class="sec"><span class="ic">🧠</span>Streamer-Wissen <small>Steckbrief je Kanal für bessere Titel</small></h3>
+          <h3 class="sec"><span class="ic"><svg class="ms" aria-hidden="true"><use href="#i-psychology"/></svg></span>Streamer-Wissen <small>Steckbrief je Kanal für bessere Titel</small></h3>
           <label class="check"><input type="checkbox" id="sw-an"> Zu jedem Kanal einen Steckbrief sammeln (Websuche alle 14 Tage + was Sonnet in Clips auffällt) und beim Bewerten und Texten mitgeben</label>
           <p id="sw-info" class="muted">Lädt …</p>
           <div id="sw-liste"></div>
         </div>
         <div class="card">
-          <h3 class="sec"><span class="ic">⚡</span>Groq-Untertitel <small>Whisper large-v3, gehostet, sehr schnell</small></h3>
+          <h3 class="sec"><span class="ic"><svg class="ms" aria-hidden="true"><use href="#i-bolt"/></svg></span>Groq-Untertitel <small>Whisper large-v3, gehostet, sehr schnell</small></h3>
           <p id="gq-info" class="muted">Lädt …</p>
           <label>API-Schlüssel (console.groq.com)
             <input id="gq-key" type="password" autocomplete="off" spellcheck="false" placeholder="gsk_…">
@@ -288,7 +295,7 @@
           </details>
         </div>
         <div class="card">
-          <h3 class="sec"><span class="ic">🎙️</span>NVIDIA-Untertitel <small>Whisper large-v3, gehostet</small></h3>
+          <h3 class="sec"><span class="ic"><svg class="ms" aria-hidden="true"><use href="#i-mic"/></svg></span>NVIDIA-Untertitel <small>Whisper large-v3, gehostet</small></h3>
           <p id="nv-info" class="muted">Lädt …</p>
           <label>API-Schlüssel (build.nvidia.com)
             <input id="nv-key" type="password" autocomplete="off" spellcheck="false" placeholder="nvapi-…">
@@ -316,10 +323,17 @@
           </details>
         </div>
         <div class="card">
-          <h3 class="sec"><span class="ic">✳️</span>Claude</h3>
+          <h3 class="sec"><span class="ic"><svg class="ms" aria-hidden="true"><use href="#i-token"/></svg></span>Claude</h3>
           <p id="acc-info" class="muted"></p>
           <div class="row wrap"><button id="claude-btn" class="ghost"></button>
           <button id="logout" class="ghost danger">Abmelden</button></div>
+        </div>
+        <div id="pwa-card" class="card">
+          <h3 class="sec"><span class="ic"><svg class="ms" aria-hidden="true"><use href="#i-add_to_home_screen"/></svg></span>App <small>auf dem Startbildschirm</small></h3>
+          <p id="pwa-info" class="muted">Im Browser-Menü „App installieren“ bzw. „Zum Startbildschirm hinzufügen“ wählen – dann öffnet sich die Seite wie eine eigene App.</p>
+          <div class="row wrap tt-row">
+            <button id="pwa-install" class="hidden"><svg class="ms" aria-hidden="true"><use href="#i-download"/></svg>App installieren</button>
+          </div>
         </div>
       </div>
     </main>
@@ -333,11 +347,11 @@
         <video id="pv-video" class="hidden" playsinline controls loop></video>
         <div id="pv-load" class="pv-load">Vorschau wird erstellt …</div>
         <div class="pv-top">Folge ich&nbsp;&nbsp;<b>Für dich</b></div>
-        <div class="pv-side"><span>❤️<small>0</small></span><span>💬<small>0</small></span><span>🔖<small>0</small></span><span>↪️<small>Teilen</small></span></div>
+        <div class="pv-side"><span><svg class="ms" aria-hidden="true"><use href="#i-favorite-fill"/></svg><small>0</small></span><span><svg class="ms" aria-hidden="true"><use href="#i-chat_bubble-fill"/></svg><small>0</small></span><span><svg class="ms" aria-hidden="true"><use href="#i-bookmark-fill"/></svg><small>0</small></span><span><svg class="ms" aria-hidden="true"><use href="#i-share"/></svg><small>Teilen</small></span></div>
         <div class="pv-cap">
           <b id="pv-user"></b>
           <div id="pv-text"></div>
-          <div class="pv-music">♫ Originalton</div>
+          <div class="pv-music"><svg class="ms" aria-hidden="true"><use href="#i-music_note"/></svg> Originalton</div>
         </div>
       </div>
       <div class="pv-info">
@@ -349,7 +363,7 @@
           <img alt="Thumbnail im Marker-Look"><span class="muted small">Thumbnail</span>
         </a>
         <div class="pv-actions">
-          <button id="pv-play">▶ Ganzes Video ansehen</button>
+          <button id="pv-play"><svg class="ms" aria-hidden="true"><use href="#i-play_arrow"/></svg>Ganzes Video ansehen</button>
           <button id="pv-close" class="ghost">Schließen</button>
         </div>
       </div>

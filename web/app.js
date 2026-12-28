@@ -1,6 +1,8 @@
 // hype-tiktok – Oberfläche (Vanilla JS, kein Build)
 const $ = (id) => document.getElementById(id);
 const state = { data: null, claude: null, loginTimer: null, settingsDirty: false };
+// Icon aus dem eingebetteten Sprite (web/icons.svg, Material Symbols) – Name nur aus dem Code, nie fremder Text
+const ic = (name) => `<svg class="ms" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 
 async function api(path, opts = {}) {
   const init = { method: opts.method || "GET", headers: {} };
@@ -50,7 +52,7 @@ $("lock-form").onsubmit = async (e) => {
 async function refreshClaude() {
   state.claude = await api("/auth/status").catch(() => ({ loggedIn: false }));
   const c = state.claude;
-  $("claude-btn").textContent = c.loggedIn ? "Claude ✓" : "Claude anmelden";
+  $("claude-btn").textContent = c.loggedIn ? "Claude: angemeldet" : "Claude anmelden";
   $("claude-btn").title = c.loggedIn ? (c.email || "angemeldet") : "";
   $("acc-info").textContent = c.loggedIn
     ? `Angemeldet${c.email ? " als " + c.email : ""}${c.subscriptionType ? " · Abo: " + c.subscriptionType : ""}${c.tokenLogin ? " · per Token" : ""}`
@@ -214,41 +216,46 @@ function zeichneKarten(wo, hits) {
       <div class="body">
         <h3><a href="${esc(url)}" target="_blank" rel="noopener">${esc(c.title)}</a></h3>
         <div class="meta">${c.game ? esc(c.game) + " · " : ""}${ago(c.created_at)}${c.creator_name ? " · geclippt von " + esc(c.creator_name) : ""}</div>
-        ${h.auch ? `<div class="meta" title="Dieselbe Szene wurde mehrfach geclippt – daraus wird nur dieses eine TikTok">👥 ${h.auch === 1 ? "1 weiterer Clip" : esc(h.auch) + " weitere Clips"} von derselben Szene (übersprungen)</div>` : ""}
-        <div class="why">${esc(v2.grund)}${v2.gesehen ? ` <span class="seen" title="Das hat Sonnet vom Clip gesehen">👁 ${esc(v2.gesehen)}</span>` : ""}</div>
-        ${v2.tiktok_idee ? `<div class="idea">💡 ${esc(v2.tiktok_idee)}</div>` : ""}
+        ${h.auch ? `<div class="meta" title="Dieselbe Szene wurde mehrfach geclippt – daraus wird nur dieses eine TikTok">${ic("group")} ${h.auch === 1 ? "1 weiterer Clip" : esc(h.auch) + " weitere Clips"} von derselben Szene (übersprungen)</div>` : ""}
+        <div class="why">${esc(v2.grund)}${v2.gesehen ? ` <span class="seen" title="Das hat Sonnet vom Clip gesehen">${ic("visibility")} ${esc(v2.gesehen)}</span>` : ""}</div>
+        ${v2.tiktok_idee ? `<div class="idea">${ic("lightbulb")} ${esc(v2.tiktok_idee)}</div>` : ""}
         ${cutLine(v2.schnitt)}${kurzLine(v2.kuerzen, v2.schnitt, c.duration)}${duoLine(v2.partner)}
         ${bildLine(v2.bild)}
         ${v1.grund ? `<div class="pre"><span>Vorfilter</span> ${esc(v1.grund)}</div>` : ""}
         ${ttLine(h)}${ytHit(c.id).zeile}
         <div class="foot">
           ${ttButton(h)}${ytHit(c.id).knopf}
-          <button class="ghost" data-pv="${esc(c.id)}">📱 Vorschau</button>
-          <button class="ghost danger icon" data-del="${esc(c.id)}" title="Entfernen" aria-label="Entfernen">🗑</button>
+          <button class="ghost" data-pv="${esc(c.id)}">${ic("smartphone")}Vorschau</button>
+          <button class="ghost danger icon" data-del="${esc(c.id)}" title="Entfernen" aria-label="Entfernen">${ic("delete")}</button>
         </div>
       </div>
     </article>`;
   }).join("");
 }
 
-const TT_LABEL = { wartet: "⏳ wartet", laedt: "⬇️ lädt Clip", schneidet: "✂️ schneidet", hochladen: "⬆️ lädt hoch",
-  im_postfach: "✅ im TikTok-Postfach", hochgeladen: "✅ hochgeladen", gepostet: "✅ gepostet",
-  gepostet_privat: "🔒 gepostet (Nur ich)", fehler: "⚠️ Fehler",
-  prueft: "🔎 Opus prüft", bereit: "📦 fertig, gleich dran", abgelehnt: "🚫 abgelehnt" };
+const TT_LABEL = { wartet: "wartet", laedt: "lädt Clip", schneidet: "schneidet", hochladen: "lädt hoch",
+  im_postfach: "im TikTok-Postfach", hochgeladen: "hochgeladen", gepostet: "gepostet",
+  gepostet_privat: "gepostet (Nur ich)", fehler: "Fehler",
+  prueft: "Opus prüft", bereit: "fertig, gleich dran", abgelehnt: "abgelehnt" };
+// Icon je Status (Namen aus web/icons.svg)
+const TT_ICON = { wartet: "hourglass_empty", laedt: "download", schneidet: "content_cut", hochladen: "upload",
+  im_postfach: "check_circle", hochgeladen: "check_circle", gepostet: "check_circle", gepostet_privat: "lock", fehler: "warning",
+  prueft: "search", bereit: "inventory_2", abgelehnt: "block" };
+const ttIcon = (st) => (TT_ICON[st] ? ic(TT_ICON[st]) + " " : "");
 
 // eigener Schnitt aus dem Stream: der wird statt des Clips gepostet
 function cutLine(c) {
   if (!c || !/^\d+$/.test(c.video_id || "")) return "";
   const len = Math.round(c.end_s - c.start_s), t = Math.floor(c.start_s);
   const ts = `${Math.floor(t / 3600)}h${Math.floor((t % 3600) / 60)}m${t % 60}s`;
-  return `<div class="cut">✂ Gepostet wird ein eigener Schnitt aus dem Stream (${Math.floor(len / 60)}:${String(len % 60).padStart(2, "0")}) ·
+  return `<div class="cut">${ic("content_cut")} Gepostet wird ein eigener Schnitt aus dem Stream (${Math.floor(len / 60)}:${String(len % 60).padStart(2, "0")}) ·
     <a href="https://www.twitch.tv/videos/${c.video_id}?t=${ts}" target="_blank" rel="noopener">im VOD ansehen</a></div>`;
 }
 
 // zweite Sicht: Mitstreamer zur selben Zeit (Kanalname ist vom Server geprüft: nur a–z, 0–9, _)
 function duoLine(p) {
   if (!p || !/^[a-z0-9_]{3,25}$/.test(p.kanal || "")) return "";
-  return `<div class="cut">👥 Zweite Sicht: twitch.tv/${p.kanal} kommt darunter, wenn der Ton beider Streams zusammenpasst</div>`;
+  return `<div class="cut">${ic("group")} Zweite Sicht: twitch.tv/${p.kanal} kommt darunter, wenn der Ton beider Streams zusammenpasst</div>`;
 }
 
 // Sonnets Kürzung am Clip (gilt nur ohne eigenen Schnitt)
@@ -257,7 +264,7 @@ function kurzLine(k, schnitt, dauer) {
   const von = Number(k.von_s), bis = Number(k.bis_s);
   if (!isFinite(von) || !isFinite(bis)) return "";
   const weg = [von >= 0.5 ? `vorn ${Math.round(von)} s` : "", isFinite(dauer) && dauer - bis >= 0.5 ? `hinten ${Math.round(dauer - bis)} s` : ""].filter(Boolean);
-  return `<div class="cut">✂ Gekürzt auf ${Math.round(von)}–${Math.round(bis)} s vom Clip${weg.length ? " (" + weg.join(", ") + " weg)" : ""}</div>`;
+  return `<div class="cut">${ic("content_cut")} Gekürzt auf ${Math.round(von)}–${Math.round(bis)} s vom Clip${weg.length ? " (" + weg.join(", ") + " weg)" : ""}</div>`;
 }
 
 // Sonnets Bildaufteilung fürs Hochformat
@@ -266,12 +273,12 @@ const layoutName = (l) => (LAYOUT[l.layout] || l.layout) + (l.layout === "zoom" 
 function bildName(b) {
   if (!b) return "Ganzes Bild (Standard)";
   const wechsel = (b.wechsel || []).map((w) => ` → ab ${Math.round(Number(w.ab_s))} s ${layoutName(w)}`).join("");
-  return layoutName(b) + wechsel + (b.untertitel_im_bild ? " · Untertitel vom Stream" : "") + (b.spoiler ? " · ⚠️ Spoiler-Warnung davor" : "");
+  return layoutName(b) + wechsel + (b.untertitel_im_bild ? " · Untertitel vom Stream" : "") + (b.spoiler ? " · Spoiler-Warnung davor" : "");
 }
 function bildLine(b) {
   if (!b) return "";
-  return `<div class="cut">🎬 ${esc(bildName(b))}${b.plan ? " – " + esc(b.plan) : ""}</div>`
-    + (b.hook ? `<div class="cut">💬 „${esc(b.hook)}“</div>` : "");
+  return `<div class="cut">${ic("movie")} ${esc(bildName(b))}${b.plan ? " – " + esc(b.plan) : ""}</div>`
+    + (b.hook ? `<div class="cut">${ic("chat")} „${esc(b.hook)}“</div>` : "");
 }
 
 // ---------- Video-Vorschau (ganzes Video, wie es gepostet würde) ----------
@@ -301,11 +308,11 @@ function showVideo(id) {
   const st = $("pv-vstatus");
   st.textContent = "Video lädt …";
   v.onwaiting = () => { if (!v.paused) st.textContent = "Video lädt …"; };
-  v.onplaying = () => { st.textContent = v.muted ? ok + " Ton ist aus – unten im Video auf 🔊 klicken." : ok; };
+  v.onplaying = () => { st.textContent = v.muted ? ok + " Ton ist aus – unten im Video den Ton einschalten." : ok; };
   v.onvolumechange = () => { if (!v.paused && !v.error) v.onplaying(); };
   v.onerror = () => { if (v.getAttribute("src")) st.textContent = "Video konnte nicht geladen werden – Vorschau schließen und neu öffnen."; };
   // Browser blockiert Autoplay mit Ton (z. B. Chrome am PC) → stumm starten statt stehen bleiben
-  v.play().catch(() => { v.muted = true; v.play().catch(() => { if (!v.error) st.textContent = ok + " Zum Abspielen auf ▶ im Video klicken."; }); });
+  v.play().catch(() => { v.muted = true; v.play().catch(() => { if (!v.error) st.textContent = ok + " Zum Abspielen im Video auf Wiedergabe tippen."; }); });
   $("pv-play").classList.add("hidden");
   $("pv-hint").classList.add("hidden");
 }
@@ -325,7 +332,7 @@ async function pollVideo(id, start) {
   if (r.status === "fehler") {
     $("pv-vstatus").textContent = "Fehler: " + (r.detail || "unbekannt");
     $("pv-play").disabled = false;
-    $("pv-play").textContent = "▶ Nochmal versuchen";
+    $("pv-play").innerHTML = ic("refresh") + "Nochmal versuchen";
     return;
   }
   if (r.status === "keins") {
@@ -359,7 +366,7 @@ function openPreview(id) {
   $("pv-play").classList.remove("hidden");
   $("pv-hint").classList.remove("hidden");
   $("pv-play").disabled = false;
-  $("pv-play").textContent = "▶ Ganzes Video ansehen";
+  $("pv-play").innerHTML = ic("play_arrow") + "Ganzes Video ansehen";
   $("pv-vstatus").textContent = "";
   // schon fertig oder läuft schon? Dann Status übernehmen
   pollVideo(id, false);
@@ -375,7 +382,7 @@ function openPreview(id) {
   $("pv-text").textContent = web.connected
     ? `${p.text || ""} ${(p.tags || []).map((t) => "#" + t).join(" ")}`
     : "(Ohne Browser-Modus kommt das Video als Entwurf ins Postfach – die Beschreibung schreibst du dann in der App.)";
-  $("pv-plan").innerHTML = `<b>${esc(bildName(b))}</b>${b && b.plan ? "<br>" + esc(b.plan) : ""}${b && b.hook ? "<br>💬 „" + esc(b.hook) + "“" : ""}`;
+  $("pv-plan").innerHTML = `<b>${esc(bildName(b))}</b>${b && b.plan ? "<br>" + esc(b.plan) : ""}${b && b.hook ? "<br>" + ic("chat") + " „" + esc(b.hook) + "“" : ""}`;
   // Thumbnail im Marker-Look (nur wenn Sonnet eins angegeben hat)
   const cv = $("pv-cover"), ci = cv.querySelector("img");
   cv.classList.add("hidden");
@@ -414,7 +421,7 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape" && (pvId ||
 function ttLine(h) {
   const j = h.tiktok;
   if (!j) return "";
-  return `<div class="tt ${esc(j.status)}"><b>TikTok: ${esc(TT_LABEL[j.status] || j.status)}</b> ${esc(j.detail)}</div>`;
+  return `<div class="tt ${esc(j.status)}"><b>${ttIcon(j.status)}TikTok: ${esc(TT_LABEL[j.status] || j.status)}</b> ${esc(j.detail)}</div>`;
 }
 
 function ttButton(h) {
@@ -423,14 +430,14 @@ function ttButton(h) {
   const j = h.tiktok;
   // wartet (z. B. Tageslimit) → „Jetzt posten“ zieht ihn vor, am Limit vorbei (nur Browser-Modus)
   if (j && j.status === "wartet" && !j.sofort && (tt.web || {}).connected)
-    return `<button class="tt-go" data-tt="${esc(h.clip.id)}" data-sofort="1" title="Sofort posten, ohne aufs Tageslimit zu warten">⚡ Jetzt posten</button>`;
+    return `<button class="tt-go" data-tt="${esc(h.clip.id)}" data-sofort="1" title="Sofort posten, ohne aufs Tageslimit zu warten">${ic("bolt")}Jetzt posten</button>`;
   if (j && ["wartet", "laedt", "schneidet", "prueft", "bereit", "hochladen"].includes(j.status)) return "";
   // Endkontrolle sagte nein → trotzdem posten: ohne Kontrolle, sofort dran (am Tageslimit vorbei nur im Browser-Modus)
   if (j && j.status === "abgelehnt") {
     const web = (tt.web || {}).connected;
-    return `<button class="tt-go" data-tt="${esc(h.clip.id)}"${web ? ' data-sofort="1"' : ""} title="Ohne Endkontrolle posten, kommt als Nächstes dran">⚡ Trotzdem posten</button>`;
+    return `<button class="tt-go" data-tt="${esc(h.clip.id)}"${web ? ' data-sofort="1"' : ""} title="Ohne Endkontrolle posten, kommt als Nächstes dran">${ic("bolt")}Trotzdem posten</button>`;
   }
-  const label = j ? (j.status === "fehler" ? "↻ Nochmal" : "⬆ Erneut posten") : "⬆ Zu TikTok";
+  const label = j ? (j.status === "fehler" ? ic("refresh") + "Nochmal" : ic("upload") + "Erneut posten") : ic("upload") + "Zu TikTok";
   return `<button class="tt-go" data-tt="${esc(h.clip.id)}" title="${(state.data.settings || {}).tiktok_privat ? "Zu TikTok posten (Nur ich)" : "Öffentlich auf TikTok posten"}">${label}</button>`;
 }
 
@@ -466,7 +473,7 @@ function renderTikTok() {
   const s = state.data.settings;
   // Browser-Konto (Clip-Konto)
   $("ttw-info").textContent = web.connected
-    ? `Clip-Konto verbunden ✓${web.user ? " · @" + web.user : ""} · ${tt.uploads_24h || 0} Uploads in den letzten 24 h`
+    ? `Clip-Konto verbunden${web.user ? " · @" + web.user : ""} · ${tt.uploads_24h || 0} Uploads in den letzten 24 h`
     : "Verbinde dein Clip-Konto: Der Server postet dann selbst über tiktok.com (inoffiziell – TikTok kann das Konto sperren, darum ein eigenes Konto nehmen).";
   $("ttw-form").classList.toggle("hidden", !!web.connected);
   $("ttw-connect").classList.toggle("hidden", !!web.connected);
@@ -475,7 +482,7 @@ function renderTikTok() {
   // offizielle API
   let info;
   if (!tt.configured) info = "Nicht eingerichtet (TIKTOK_CLIENT_KEY / TIKTOK_CLIENT_SECRET, Redirect-URI: " + location.origin + "/api/tiktok/callback).";
-  else if (tt.connected) info = `Verbunden ✓ · ${tt.uploads_24h || 0} von 5 Entwürfen in den letzten 24 h genutzt`;
+  else if (tt.connected) info = `Verbunden · ${tt.uploads_24h || 0} von 5 Entwürfen in den letzten 24 h genutzt`;
   else info = "Nicht verbunden.";
   $("tt-info").textContent = info;
   $("tt-connect").classList.toggle("hidden", !tt.configured);
@@ -487,7 +494,8 @@ function renderTikTok() {
     : tt.connected ? "Videos landen als Entwurf in deinem TikTok-Postfach – posten musst du in der App." : "";
   if (document.activeElement !== $("s-tt-max")) $("s-tt-max").value = s.tiktok_max_day || 3;
   $("s-tt-auto").checked = !!s.tiktok_auto;
-  $("auto-btn").textContent = s.tiktok_auto ? "🤖 Auto an" : "🤖 Auto aus";
+  $("auto-btn").innerHTML = ic("smart_toy") + `<span>${s.tiktok_auto ? "Auto an" : "Auto aus"}</span>`;
+  $("auto-btn").classList.toggle("on", !!s.tiktok_auto);
   $("auto-btn").classList.toggle("on", !!s.tiktok_auto);
   $("s-tt-privat").checked = s.tiktok_privat === true;
   $("s-tt-ut").checked = s.untertitel !== false;
@@ -507,7 +515,7 @@ function renderTikTok() {
 function renderLehren() {
   const l = state.data.lehren || [];
   $("lehren").innerHTML = l.length
-    ? l.map((x, i) => `<li><span>${esc(x.text)}</span><button class="btn ghost" data-lehre="${i}" title="Vergessen">✕</button></li>`).join("")
+    ? l.map((x, i) => `<li><span>${esc(x.text)}</span><button class="btn ghost" data-lehre="${i}" title="Vergessen" aria-label="Vergessen">${ic("close")}</button></li>`).join("")
     : `<li class="muted">Noch nichts gelernt.</li>`;
 }
 
@@ -528,7 +536,7 @@ $("ttw-connect").onclick = async () => {
   try {
     const r = await api("/tiktok/web/login", { method: "POST", body: { cookie } });
     $("ttw-cookie").value = "";
-    alert("Clip-Konto verbunden ✓" + (r.user ? " (@" + r.user + ")" : ""));
+    alert("Clip-Konto verbunden" + (r.user ? " (@" + r.user + ")" : ""));
   } catch (err) {
     alert("Verbinden fehlgeschlagen: " + err.message);
   } finally {
@@ -546,10 +554,10 @@ function renderVpn(v) {
   } else if (v.busy) {
     info.textContent = "Prüfe die Verbindung nach Hause …";
   } else if (v.ip) {
-    info.textContent = `Verbunden ✓ · TikTok sieht ${v.ip}${v.endpoint ? " · über " + v.endpoint : ""}${v.checked_at ? " · geprüft " + ago(v.checked_at) : ""}`;
+    info.textContent = `Verbunden · TikTok sieht ${v.ip}${v.endpoint ? " · über " + v.endpoint : ""}${v.checked_at ? " · geprüft " + ago(v.checked_at) : ""}`;
     info.classList.add("ok");
   } else {
-    info.textContent = `Nicht erreichbar ✗ · ${v.error || "noch nicht geprüft"} – bis das klappt, wird nichts zu TikTok hochgeladen.`;
+    info.textContent = `Nicht erreichbar · ${v.error || "noch nicht geprüft"} – bis das klappt, wird nichts zu TikTok hochgeladen.`;
     info.classList.add("bad");
   }
   $("vpn-form").classList.toggle("hidden", !!v.configured);
@@ -590,7 +598,7 @@ function renderHelfer(h) {
   const zahl = `${h.erledigt} erledigt${h.zurueck ? ` · ${h.zurueck}× zurück an den Server` : ""}`;
   if (h.online) {
     const arbeit = h.laeuft.length ? ` · arbeitet: ${h.laeuft.join(", ")}` : "";
-    info.textContent = `Online ✓ · ${h.info || "PC"}${arbeit} · ${zahl}`;
+    info.textContent = `Online · ${h.info || "PC"}${arbeit} · ${zahl}`;
     info.classList.add("ok");
   } else {
     const zuletzt = h.zuletzt_s != null ? ` (zuletzt vor ${Math.round(h.zuletzt_s / 60)} min)` : "";
@@ -606,7 +614,7 @@ async function refreshHelfer() {
 $("helfer-copy").onclick = async () => {
   const f = $("helfer-token");
   try { await navigator.clipboard.writeText(f.value); } catch { f.select(); document.execCommand("copy"); }
-  $("helfer-copy").textContent = "Kopiert ✓";
+  $("helfer-copy").textContent = "Kopiert";
   setTimeout(() => { $("helfer-copy").textContent = "Kopieren"; }, 1500);
 };
 $("helfer-neu").onclick = async () => {
@@ -619,7 +627,7 @@ function renderYoutube(y) {
   const info = $("yt-info");
   info.classList.remove("ok", "bad");
   if (y.connected) {
-    const teile = [`Verbunden ✓${y.user ? " (Kanal " + y.user + ")" : ""}`, `${y.heute} von ${y.max_day} heute`];
+    const teile = [`Verbunden${y.user ? " (Kanal " + y.user + ")" : ""}`, `${y.heute} von ${y.max_day} heute`];
     if (y.wartend) teile.push(`${y.wartend} warten`);
     if (y.pause) teile.push("Pause: YouTube meldet Tageslimit");
     if (y.fehler) teile.push("letzter Fehler: " + y.fehler);
@@ -692,7 +700,7 @@ function renderNvidia(n) {
   const letzte = l ? ` · ${l.text} (vor ${Math.max(1, Math.round(l.vor_s / 60))} min)` : "";
   if (n.gesetzt) {
     info.textContent = n.pause_s ? `Pause wegen Anfragelimit (noch ${Math.ceil(n.pause_s / 60)} min) – solange PC-Helfer${letzte}`
-      : `Eingerichtet ✓${letzte}`;
+      : `Eingerichtet${letzte}`;
     info.classList.add(l && !l.ok ? "bad" : "ok");
   } else {
     info.textContent = "Nicht eingerichtet – Untertitel nur über den PC-Helfer.";
@@ -732,7 +740,7 @@ function renderGroq(n) {
   const letzte = l ? ` · ${l.text} (vor ${Math.max(1, Math.round(l.vor_s / 60))} min)` : "";
   if (n.gesetzt) {
     info.textContent = n.pause_s ? `Pause wegen Anfragelimit (noch ${Math.ceil(n.pause_s / 60)} min) – solange NVIDIA/PC-Helfer${letzte}`
-      : `Eingerichtet ✓${letzte}`;
+      : `Eingerichtet${letzte}`;
     info.classList.add(l && !l.ok ? "bad" : "ok");
   } else {
     info.textContent = "Nicht eingerichtet.";
@@ -762,9 +770,9 @@ function renderStreamer(d) {
       ${p.bio ? `<p class="muted">Twitch-Profil: ${esc(p.bio)}</p>` : ""}
       ${p.fehler ? `<p class="muted bad">Letzte Websuche: ${esc(p.fehler)}</p>` : ""}
       <ul class="lehren">${f.length
-        ? f.map((x, i) => `<li><span>${x.quelle === "web" ? "🌐" : "🎬"} ${esc(x.text)}</span><button class="btn ghost" data-sw-fakt="${i}" title="Vergessen">✕</button></li>`).join("")
+        ? f.map((x, i) => `<li><span>${ic(x.quelle === "web" ? "public" : "movie")}${esc(x.text)}</span><button class="btn ghost" data-sw-fakt="${i}" title="Vergessen" aria-label="Vergessen">${ic("close")}</button></li>`).join("")
         : `<li class="muted">Noch keine Fakten.</li>`}</ul>
-      <div class="row wrap tt-row"><button class="ghost" data-sw-neu="1">🔎 Jetzt neu suchen</button></div>
+      <div class="row wrap tt-row"><button class="ghost" data-sw-neu="1">${ic("search")}Jetzt neu suchen</button></div>
     </details>`;
   }).join("");
 }
@@ -841,7 +849,7 @@ $("tt-logout").onclick = async () => {
   const msg = new URLSearchParams(location.search).get("tiktok");
   if (msg === null) return;
   history.replaceState(null, "", "/#/einstellungen");
-  if (msg === "ok") alert("TikTok ist verbunden ✓");
+  if (msg === "ok") alert("TikTok ist verbunden");
   else alert("TikTok: " + msg);
 })();
 
@@ -853,8 +861,8 @@ function modelLabel(i, fallback) {
 
 function verdictCell(v, label, skipped) {
   const cap = `<small>${esc(label)}</small>`;
-  if (!v) return `<span class="v skip" title="${esc(skipped || "")}">·${cap}</span>`;
-  return `<span class="v ${v.interessant ? "yes" : "no"}" title="${esc(v.grund)}">${v.interessant ? "✓" : "✗"}${cap}</span>`;
+  if (!v) return `<span class="v skip" title="${esc(skipped || "")}">${ic("remove")}${cap}</span>`;
+  return `<span class="v ${v.interessant ? "yes" : "no"}" title="${esc(v.grund)}">${ic(v.interessant ? "check" : "close")}${cap}</span>`;
 }
 
 // Knopf „Zu YouTube“ am Treffer (unabhängig von TikTok) samt Zeile, wie weit es ist
@@ -879,8 +887,8 @@ function ytHit(id) {
   if (l.art === "wartet") return { zeile: `<div class="tt wartet"><b>YouTube: wartet auf Upload</b></div>`, knopf: "" };
   if (l.art === "rendert") return { zeile: `<div class="tt schneidet"><b>YouTube: wird vorbereitet</b> ${esc(l.detail)}</div>`, knopf: "" };
   if (!ytStand.connected) return { zeile: "", knopf: "" };
-  if (l.art === "fehler") return { zeile: `<div class="tt fehler"><b>YouTube: Fehler</b> ${esc(l.detail)}</div>`, knopf: knopf("↻ YouTube nochmal", "Nochmal als Short hochladen") };
-  return { zeile: "", knopf: knopf("▶ Zu YouTube", `Als Short auf YouTube hochladen (${sicht}), ohne TikTok`) };
+  if (l.art === "fehler") return { zeile: `<div class="tt fehler"><b>YouTube: Fehler</b> ${esc(l.detail)}</div>`, knopf: knopf(ic("refresh") + "YouTube nochmal", "Nochmal als Short hochladen") };
+  return { zeile: "", knopf: knopf(ic("smart_display") + "Zu YouTube", `Als Short auf YouTube hochladen (${sicht}), ohne TikTok`) };
 }
 
 // Stand von YouTube (Daten aus /api/youtube/web, IDs wie auf dem Server gesäubert)
@@ -902,12 +910,12 @@ function renderPosted() {
   $("posted-empty").classList.toggle("hidden", zeilen.length > 0);
   $("posted").innerHTML = zeilen.map((z) => {
     const ytLink = z.yt && /^https:\/\/(youtu\.be|(www\.)?youtube\.com)\//.test(z.yt.url || "");
-    const ytText = "▶ YouTube" + (z.yt && z.yt.privat ? " (privat)" : "");
+    const ytText = ic("smart_display") + "YouTube" + (z.yt && z.yt.privat ? " (privat)" : "");
     const wartet = !z.yt && (ytStand.wartet || []).includes(sauber(z.id));
     const wo = [
-      z.tt && z.yt ? `<span class="beide">✓ auf beiden</span>` : `<span>${z.tt ? "nur TikTok" : "nur YouTube"}</span>`,
-      z.tt ? `<span class="tt-da">♪ TikTok${z.tt.status === "gepostet_privat" ? " (Nur ich)" : ""}</span>` : "",
-      z.yt ? (ytLink ? `<a class="yt-da" href="${esc(z.yt.url)}" target="_blank" rel="noopener">${ytText} ↗</a>` : `<span class="yt-da">${ytText}</span>`) : "",
+      z.tt && z.yt ? `<span class="beide">${ic("check")}auf beiden</span>` : `<span>${z.tt ? "nur TikTok" : "nur YouTube"}</span>`,
+      z.tt ? `<span class="tt-da">${ic("music_note")}TikTok${z.tt.status === "gepostet_privat" ? " (Nur ich)" : ""}</span>` : "",
+      z.yt ? (ytLink ? `<a class="yt-da" href="${esc(z.yt.url)}" target="_blank" rel="noopener">${ytText}${ic("open_in_new")}</a>` : `<span class="yt-da">${ytText}</span>`) : "",
       wartet ? `<span class="fehlt">YouTube: wartet auf Upload</span>` : "",
     ].join("");
     // Knopf für die Plattform, auf der der Clip noch fehlt
@@ -916,11 +924,11 @@ function renderPosted() {
       const l = ytLage(z.id);
       if (l.art === "rendert") nach = `<span class="fehlt">YouTube: wird vorbereitet ${esc(l.detail)}</span>`;
       else if (ytStand.connected) nach = (l.art === "fehler" ? `<span class="fehlt">YouTube: Fehler – ${esc(l.detail)}</span>` : "")
-        + `<button class="yt-go" data-yt="${esc(z.id)}" title="Diesen Clip auch als Short auf YouTube hochladen (${ytStand.privat ? "privat" : "öffentlich"})">${l.art === "fehler" ? "↻ YouTube nochmal" : "▶ Auch zu YouTube"}</button>`;
+        + `<button class="yt-go" data-yt="${esc(z.id)}" title="Diesen Clip auch als Short auf YouTube hochladen (${ytStand.privat ? "privat" : "öffentlich"})">${l.art === "fehler" ? ic("refresh") + "YouTube nochmal" : ic("smart_display") + "Auch zu YouTube"}</button>`;
     } else if (!z.tt && z.yt) {
       const h = (state.data.hits || []).find((x) => sauber(x.clip.id) === z.id);
       const st = h && h.tiktok ? h.tiktok.status : "";
-      if (h && (!st || st === "fehler" || st === "abgelehnt")) nach = `<button class="tt-go" data-tt="${esc(h.clip.id)}" data-sofort="1" title="Diesen Clip als Nächstes auch auf TikTok posten (ohne Endkontrolle)">♪ Auch zu TikTok</button>`;
+      if (h && (!st || st === "fehler" || st === "abgelehnt")) nach = `<button class="tt-go" data-tt="${esc(h.clip.id)}" data-sofort="1" title="Diesen Clip als Nächstes auch auf TikTok posten (ohne Endkontrolle)">${ic("music_note")}Auch zu TikTok</button>`;
       else if (h) nach = `<span class="fehlt">TikTok: ${esc(TT_LABEL[st] || st)}</span>`;
     }
     const info = [z.channel, z.tt ? (TT_LABEL[z.tt.status] || z.tt.status) : "", z.tt ? z.tt.detail : ""].filter(Boolean).map(esc).join(" · ");
@@ -943,7 +951,7 @@ function renderRecent() {
       ${verdictCell(e.stage1, m1)}${verdictCell(e.stage2, m2, e.doppelt_von ? "nicht geprüft – gleiche Szene wie ein Treffer" : "nicht geprüft – Vorfilter sagte Nein")}
       <div><a href="${esc(safeUrl(c.url))}" target="_blank" rel="noopener">${esc(c.title)}</a>
         <div class="reason">${esc(c.broadcaster_name)} · ${fmtViews(c.view_count)} Views · ${esc(grund)}</div></div>
-      <span class="when">${e.tiktok && TT_LABEL[e.tiktok.status] ? `<span class="chip">${esc(TT_LABEL[e.tiktok.status])}</span>` : ""}${ago(e.checked_at)}</span>
+      <span class="when">${e.tiktok && TT_LABEL[e.tiktok.status] ? `<span class="chip">${ttIcon(e.tiktok.status)}${esc(TT_LABEL[e.tiktok.status])}</span>` : ""}${ago(e.checked_at)}</span>
     </div>`;
   }).join("") : `<p class="muted">Noch nichts bewertet.</p>`;
 }
@@ -981,7 +989,7 @@ $("settings").oninput = () => { state.settingsDirty = true; };
         zensieren: $("s-tt-zensur").checked,
         helfer_whisper: $("s-tt-hw").checked,
       } });
-      $("tt-msg").textContent = "Gespeichert ✓";
+      $("tt-msg").textContent = "Gespeichert";
       setTimeout(() => ($("tt-msg").textContent = ""), 2500);
       renderTikTok();
     } catch (err) { $("tt-msg").textContent = err.message; }
@@ -1002,7 +1010,7 @@ $("settings").onsubmit = async (e) => {
     } });
     state.settingsDirty = false;
     fillSettings();
-    $("s-msg").textContent = "Gespeichert ✓";
+    $("s-msg").textContent = "Gespeichert";
     setTimeout(() => ($("s-msg").textContent = ""), 2500);
     refresh();
   } catch (err) { $("s-msg").textContent = err.message; }
@@ -1063,5 +1071,28 @@ document.querySelectorAll(".tabs button").forEach((b) => {
   b.onclick = () => go("#/" + TAB_SLUG[b.dataset.tab]);
 });
 window.addEventListener("popstate", route);
+
+// Als App installieren (PWA): Service Worker anmelden, Knopf nur zeigen, wenn der Browser es anbietet
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+let pwaFrage = null;
+const pwaAlsApp = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+if (pwaAlsApp()) $("pwa-card").classList.add("hidden");
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault();
+  pwaFrage = e;
+  $("pwa-install").classList.remove("hidden");
+  $("pwa-info").textContent = "Die Seite lässt sich als App installieren – sie liegt dann auf dem Startbildschirm und öffnet sich ohne Browser-Leiste.";
+});
+$("pwa-install").onclick = async () => {
+  if (!pwaFrage) return;
+  pwaFrage.prompt();
+  await pwaFrage.userChoice.catch(() => null);
+  pwaFrage = null;
+  $("pwa-install").classList.add("hidden");
+};
+window.addEventListener("appinstalled", () => {
+  $("pwa-install").classList.add("hidden");
+  $("pwa-info").textContent = "Installiert.";
+});
 
 boot();

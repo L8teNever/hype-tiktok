@@ -16,12 +16,20 @@ const JS: &str = include_str!("../web/app.js");
 const TERMS: &str = include_str!("../web/terms.html");
 const PRIVACY: &str = include_str!("../web/privacy.html");
 const ICON: &[u8] = include_bytes!("../web/icon.png");
+/// Material Symbols als SVG-Sprite (lokal, kein CDN) – wird in die Seite eingesetzt
+const ICONS: &str = include_str!("../web/icons.svg");
+/// PWA: Manifest, Service Worker und App-Icons
+const MANIFEST: &str = include_str!("../web/manifest.webmanifest");
+const SW: &str = include_str!("../web/sw.js");
+const ICON_192: &[u8] = include_bytes!("../web/icon-192.png");
+const ICON_512: &[u8] = include_bytes!("../web/icon-512.png");
 
 /// CSS/JS mit Inhalts-Hash verlinken, damit Browser nach einem Update nie die alte Version nehmen
 static PAGE: LazyLock<String> = LazyLock::new(|| {
     INDEX
         .replace("\"/style.css\"", &format!("\"/style.css?v={}\"", version(CSS)))
         .replace("\"/app.js\"", &format!("\"/app.js?v={}\"", version(JS)))
+        .replace("<!--ICONS-->", ICONS)
 });
 
 fn version(s: &str) -> String {
@@ -41,4 +49,8 @@ pub fn routes() -> Router<App> {
         .route("/terms", get(|| async { asset("text/html; charset=utf-8", TERMS) }))
         .route("/privacy", get(|| async { asset("text/html; charset=utf-8", PRIVACY) }))
         .route("/icon.png", get(|| async { ([(header::CONTENT_TYPE, "image/png")], ICON).into_response() }))
+        .route("/manifest.webmanifest", get(|| async { asset("application/manifest+json; charset=utf-8", MANIFEST) }))
+        .route("/sw.js", get(|| async { asset("text/javascript; charset=utf-8", SW) }))
+        .route("/icon-192.png", get(|| async { ([(header::CONTENT_TYPE, "image/png")], ICON_192).into_response() }))
+        .route("/icon-512.png", get(|| async { ([(header::CONTENT_TYPE, "image/png")], ICON_512).into_response() }))
 }

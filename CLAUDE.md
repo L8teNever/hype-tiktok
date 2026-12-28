@@ -21,6 +21,13 @@
   Adressen per Hash (`route()` in app.js): `#/treffer`, `#/gepostet` (TikTok-`posted` + YouTube-Posts je Clip mit „nur TikTok/nur YouTube/auf beiden“, `renderPosted`),
   `#/abgelehnt` (Treffer mit Job-Status `abgelehnt`, erscheinen nicht mehr unter Treffer), `#/verlauf`, `#/einstellungen`, `#/vorschau/<id>`, `#/claude` –
   Seiten/Popups über `go(hash)` öffnen, über `leave()` schließen (Zurück-Taste schließt Popups), nie direkt ein-/ausblenden.
+  Aussehen: Material Design 3 (Android, dunkel; Farbrollen als CSS-Variablen oben in `style.css`): am Handy Navigationsleiste unten, ab 760 px
+  Schiene links, Knöpfe als Pillen (gefüllt / `.ghost` getönt / `.danger` Umriss), `label.check` = Schalter. KEINE Emojis oder Symbol-Zeichen
+  (✓ ⚡ ▶ …) in der Oberfläche – nur Material Symbols aus dem lokalen Sprite `web/icons.svg` (`web.rs` setzt es bei `<!--ICONS-->` in die Seite):
+  im HTML `<svg class="ms"><use href="#i-name"/></svg>`, in JS `ic("name")` (Namen nur aus dem Code; Knopftexte mit Icon per `innerHTML`).
+  Neues Icon: Pfad aus `@material-symbols/svg-400` (outlined) als `<symbol id="i-…" viewBox="0 -960 960 960">` ergänzen.
+  PWA: `web/manifest.webmanifest` (Link mit `crossorigin="use-credentials"` wegen Cloudflare Access), `web/sw.js` (nur Hülle, Netz zuerst, nie `/api`),
+  Icons `icon-192.png`/`icon-512.png`, Karte „App“ in den Einstellungen (`beforeinstallprompt`). Neue Hüllen-Datei → auch Route in `web.rs`.
 - Claude immer über die CLI aufrufen (`claude::command` setzt CLAUDE_CONFIG_DIR usw.), nie API-Key.
   Clip-Titel sind fremder Text: Bewertungen ohne Tools (Sonnet nur `Read`, CLI-Arbeitsordner = `work/pruefung/<id>/`,
   dann darf es nur dort lesen – nie `--allowedTools Read` pauschal setzen, sonst liest es auch Tokens), Antwort strikt als JSON.
