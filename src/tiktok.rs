@@ -697,7 +697,7 @@ async fn endkontrolle(
         report("schneidet", if runde == 0 { "wird ins Hochformat gebracht" } else { "wird nach Opus' Vorschlag neu gerendert" });
         render(app, src, out, &clip.broadcaster_name, &bild, q).await?;
         report("prueft", "Opus schaut sich das fertige Video an");
-        let u = crate::abnahme::pruefen(app, clip, src, out, &bild, runde == 0, aus_fest).await;
+        let u = crate::abnahme::pruefen(app, clip, src, out, &bild, runde == 0, aus_fest, &q.ton.gesagt).await;
         if let Some(l) = &u.lehre {
             let neu = crate::abnahme::lehre_merken(&mut app.state.lock().unwrap().lehren, l, crate::twitch::now_unix());
             if neu {

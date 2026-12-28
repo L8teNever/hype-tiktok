@@ -225,6 +225,8 @@ pub struct Ton {
     pub einbl: Vec<Einbl>,
     /// dieselben Wörter einzeln mit Zeiten (gesäubert, zensiert) – für die gemalten Marker-Untertitel
     pub woerter: Vec<Wort>,
+    /// alles Gesagte als ein Text (gesäubert, Überpieptes als „[Piep]“) – nur als Daten für die Endkontrolle
+    pub gesagt: String,
     /// Zeitspannen (Sekunden in der Quelle), die überpiept werden
     pub piep: Vec<(f64, f64)>,
 }
@@ -345,10 +347,16 @@ async fn versuch(app: &App, src: &Path, out: &Path, mit_ut: bool, zensieren: boo
             tracing::info!("Zensur: {} Stellen werden überpiept", ton.piep.len());
         }
     }
+    let mut ws = ohne_erfundenes(alle);
+    // für die Endkontrolle (Richtlinien): das Gesagte als Text, Überpieptes nur als Marke
+    ton.gesagt = ws
+        .iter()
+        .map(|w| if zensieren && w.text.split_whitespace().any(schlimm) { "[Piep]" } else { w.text.as_str() })
+        .collect::<Vec<_>>()
+        .join(" ");
     if !mit_ut {
         return Ok(ton);
     }
-    let mut ws = ohne_erfundenes(alle);
     if zensieren {
         for w in ws.iter_mut() {
             w.text = w.text.split(' ').map(|t| if schlimm(t) { ausixen(t) } else { t.to_string() }).collect::<Vec<_>>().join(" ");

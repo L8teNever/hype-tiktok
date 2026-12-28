@@ -146,6 +146,8 @@
   Opus sieht nur Bilder: laut Prompt nie ablehnen, nur weil der Clip ohne Ton/Untertitel nicht verständlich wäre (Wunsch des Nutzers).
   Opus prüft dabei auch jedes Bild auf Verstöße gegen die TikTok-/YouTube-Richtlinien (Nacktheit, echte Gewalt, Hass-Symbole, private Daten …):
   `"verstoss": true` (nur echtes bool) → `parse_urteil` macht daraus immer nicht posten, ohne neues `bild`, Grund beginnt mit „Richtlinien:“.
+  Opus bekommt dazu das Transkript des Whisper-Laufs (`Ton.gesagt`, Überpieptes als „[Piep]“; fremder Text → `gesagt_sauber`, ≤ 3000 Zeichen,
+  nur als Daten-Block) und prüft auch das Gesagte (Hassrede, Drohungen, Belästigung …; Fluchen allein zählt nicht). Ohne Whisper kein Transkript.
   Nein/Fehler → Status `abgelehnt` (kein Fehler, zählt nicht für FAILS, Knopf „⚡ Trotzdem posten“ = `?sofort=1`, postet ohne Kontrolle als Nächstes).
   `lehre` = Modelltext: `clean_lehre` (eine Zeile, ≤ 160 Zeichen, keine Klammern), max. 20 in `state.lehren`, geht als
   „Gestaltungshinweise“ in Sonnet- und Opus-Prompts, in den Einstellungen sichtbar/löschbar (`DELETE /api/lehren/{nr}`). Test: `scripts/test/e2e-abnahme.sh`.
