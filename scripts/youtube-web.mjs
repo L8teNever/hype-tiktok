@@ -332,6 +332,8 @@ async function upload(jobFile, profile, shot) {
     step = "titel";
     const tBox = await waitFirst(page, TITEL, 30000);
     if (tBox) await ruhig(tBox, 15000);
+    // Tageslimit: YouTube sperrt dann das ganze Fenster – vor dem Schreiben nachsehen, sonst sieht es wie ein kaputtes Titelfeld aus
+    await meldung(page);
     await fill(page, TITEL, titel, "Titel");
     await meldung(page);
     step = "beschreibung";
@@ -411,9 +413,18 @@ async function upload(jobFile, profile, shot) {
     await page.screenshot({ path: shot }).catch(() => {});
     return { ok: true, privat, url: /^https:\/\/(youtu\.be|(www\.)?youtube\.com)\//.test(url) ? url : "", user: await kanal(page) };
   } catch (e) {
+    // Steht (inzwischen) YouTubes Limit-Meldung da, ist sie der wahre Grund – egal, woran der Schritt gescheitert ist.
+    // Der Server pausiert dann und behält das Video, statt es nach zwei Versuchen zu verwerfen.
+    let grund = e;
+    if (e.code !== "limit" && step !== "start" && step !== "seite") {
+      for (let i = 0; i < 3 && grund === e; i++) {
+        await meldung(page).catch((m) => { if (m.code === "limit") grund = m; });
+        if (grund === e) await sleep(1000);
+      }
+    }
     await page.screenshot({ path: shot }).catch(() => {});
-    if (!e.code) e.code = step;
-    throw e;
+    if (!grund.code) grund.code = step;
+    throw grund;
   } finally {
     await ctx.close().catch(() => {});
   }

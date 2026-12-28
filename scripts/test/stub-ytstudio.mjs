@@ -1,6 +1,6 @@
 // Kleiner Nachbau des Upload-Fensters von YouTube Studio für Tests von youtube-web.mjs (YT_BASE_URL=http://127.0.0.1:9912).
 // Angemeldet ist, wer den Cookie SID=gut hat. Was veröffentlicht wurde, steht unter /log.
-// STUB_LIMIT=1 → nach der Dateiwahl „Daily upload limit reached“.
+// STUB_LIMIT=1 → nach der Dateiwahl „Daily upload limit reached“. STUB_LIMIT=2 → Felder gesperrt, die Meldung kommt erst nach 4,5 s (wie im echten Studio).
 // STUB_SPRUNG=1 → wie das echte Studio: beim ersten Tippen in die Beschreibung setzt es den Titel auf den Dateinamen zurück
 // und holt den Cursor an dessen Anfang (der Rest der Beschreibung landete sonst im Titel).
 import http from "node:http";
@@ -33,6 +33,7 @@ const q = (x) => document.querySelector(x);
 q('#f').onchange = () => {
   q('#form').hidden = false;
   ${process.env.STUB_LIMIT === "1" ? "q('#prog').textContent = 'Daily upload limit reached'; return;" : ""}
+  ${process.env.STUB_LIMIT === "2" ? "document.querySelectorAll('#textbox').forEach((t) => { t.contentEditable = 'false'; }); setTimeout(() => { q('#prog').textContent = 'Tägliches Upload-Limit erreicht'; }, 4500); return;" : ""}
   setTimeout(() => { q('#prog').textContent = 'Upload complete ... Processing will begin shortly'; fertig = true; q('#done-button').setAttribute('aria-disabled', 'false'); }, 3000);
 };
 ${process.env.STUB_SPRUNG === "1" ? `{
