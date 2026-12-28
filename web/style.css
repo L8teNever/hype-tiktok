@@ -212,6 +212,9 @@ button.yt-go { background: linear-gradient(135deg, #e62117, #ff5a4f); box-shadow
 .pv-music { margin-top: 4px; opacity: .85; }
 .pv-info { width: min(100%, 420px); display: flex; flex-direction: column; }
 .pv-info h3 { margin: 0 0 8px; font-size: 17px; }
+.pv-cover { display: flex; align-items: center; gap: 12px; margin: 4px 0 10px; text-decoration: none; min-height: 44px; }
+.pv-cover.hidden { display: none; }
+.pv-cover img { width: 72px; aspect-ratio: 9 / 16; object-fit: cover; border-radius: 8px; background: #111; }
 #pv-plan { font-size: 14px; overflow-wrap: anywhere; }
 .pv-info .small { font-size: 13px; margin: 8px 0; }
 .pv-info .small:empty { display: none; }

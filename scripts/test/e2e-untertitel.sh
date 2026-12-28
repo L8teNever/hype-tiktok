@@ -37,7 +37,8 @@ else:
     r = {"interessant": True, "score": 9, "grund": "Sturz im Spiel", "tiktok_idee": "Er fällt. Schon wieder 💀 #xqc",
          "nacktheit": False, "mehr_sehen": False,
          "bild": {"layout": "geteilt", "x": 60, "y": 50, "zoom": 1, "cam": {"x": 0, "y": 0, "b": 22, "h": 30},
-                  "text": "Er fällt 🔥 schon wieder #fyp", "plan": "Facecam oben, Sturz darunter", "untertitel_im_bild": __UT__, "spoiler": __SPOILER__, "hook": "Wie bekommt man so {Angst}? 💀"}}
+                  "text": "Er fällt 🔥 schon wieder #fyp", "plan": "Facecam oben, Sturz darunter", "untertitel_im_bild": __UT__, "spoiler": __SPOILER__, "hook": "Wie bekommt man so {Angst}? 💀",
+                  "cover": {"text": "Was war $(das) denn? 💀", "zeit_s": 2, "x": 60, "laune": "lachen"}}}
     if __WECHSEL__:
         r["bild"]["layout"] = "cam"
         r["bild"]["wechsel"] = [{"ab_s": 6, "layout": "geteilt", "x": 60}, {"ab_s": "kaputt", "layout": "ganz"}]
@@ -88,6 +89,7 @@ node "$ROOT/scripts/test/stub-studio.mjs" >/dev/null & SP=$!
 export APP_PASSWORD= DATA_DIR="$T/data" PORT=18081 YTDLP_BIN="$T/ytdlp" CLAUDE_BIN="$T/claude" STAGE2_MODEL=sonnet STAGE1_MODEL=haiku \
   TWITCH_CLIENT_ID=x TWITCH_CLIENT_SECRET=y TWITCH_API_URL=http://127.0.0.1:9922 TWITCH_AUTH_URL=http://127.0.0.1:9922/token \
   GROQ_API_URL=http://127.0.0.1:9933 \
+  COVER_CMD="$([ "${MARKER:-0}" = 1 ] && echo "python3 -I $ROOT/scripts/marker/marker_stil.py")" \
   MARKER_CMD="$([ "${MARKER:-0}" = 1 ] && echo "python3 -I $ROOT/scripts/marker/clip_untertitel.py")" \
   NVIDIA_ASR_CMD="env NVIDIA_ASR_SERVER=127.0.0.1:50077 NVIDIA_ASR_SSL=0 python3 $ROOT/scripts/nvidia-asr.py" \
   TWITCH_CHANNELS=xqc WHISPER_BIN="$T/whisper" WHISPER_MODEL="$T/model.bin" \
@@ -137,6 +139,15 @@ curl -s -XPOST $A/hits/BildClip1/preview/video >/dev/null
 for i in $(seq 1 200); do vs=$(curl -s $A/hits/BildClip1/preview/video); case "$vs" in *fertig*|*fehler*) break;; esac; sleep 1; done
 echo "$vs"
 V=$(ls "$T"/data/work/vorschau/*.mp4 | head -1); cp "$V" /tmp/e2e-ut-$UT.mp4
+# Thumbnail im Marker-Look: entsteht beim Rendern (nur mit Skript), 1080×1920, über die API abrufbar
+CID=$(basename "$V" .mp4); rm -f /tmp/e2e-cover.jpg
+CS=$(curl -s -o /tmp/e2e-cover.jpg -w '%{http_code}' "$A/hits/$CID/cover")
+if [ "${MARKER:-0}" = 1 ]; then
+  CG=$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0 /tmp/e2e-cover.jpg 2>/dev/null)
+  echo "Thumbnail: HTTP $CS, $CG"; [ "$CS" = 200 ] && [ "$CG" = "1080,1920" ] || { echo "Thumbnail fehlt"; fail=1; }
+else
+  [ "$CS" = 404 ] || { echo "Thumbnail ohne Skript? HTTP $CS"; fail=1; }
+fi
 # mit Spoiler-Warnung: die alten Prüfungen (Bild/Ton zu festen Zeiten) laufen auf dem Teil dahinter, GANZ bleibt das ganze Video
 GANZ="$V"
 if [ "${SPOILER:-0}" = 1 ]; then

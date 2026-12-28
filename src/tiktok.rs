@@ -586,9 +586,10 @@ fn bild_von(app: &App, clip_id: &str, q: &Quelle) -> crate::bild::Bild {
     let b = st.hits.iter().find(|h| h.clip.id == clip_id).and_then(|h| h.stage2.as_ref()).and_then(|v| v.bild.clone()).unwrap_or_default();
     if q.duo.is_some() {
         // Quelle ist schon 1080×1920 (zwei Sichten übereinander) → nur einpassen, Sonnets/Opus' Layout gilt dafür nicht
-        return crate::bild::Bild { hook: b.hook, untertitel_im_bild: b.untertitel_im_bild, spoiler: b.spoiler, ..Default::default() };
+        let cover = if q.zeiten_ok { b.cover } else { b.nur_start().cover };
+        return crate::bild::Bild { hook: b.hook, untertitel_im_bild: b.untertitel_im_bild, spoiler: b.spoiler, cover, ..Default::default() };
     }
-    if q.zeiten_ok { b } else { b.bei(0.0) }
+    if q.zeiten_ok { b } else { b.nur_start() }
 }
 
 /// Video laden (Sonnets Schnitt aus dem Stream, sonst der Clip) und ins Hochformat bringen – für Upload und Video-Vorschau.
@@ -602,7 +603,11 @@ pub async fn fetch_and_render(
 ) -> anyhow::Result<()> {
     let q = fetch_source(app, clip, src, out, report).await?;
     report("schneidet", "wird ins Hochformat gebracht");
-    let res = render(app, src, out, &clip.broadcaster_name, &bild_von(app, &clip.id, &q), &q).await;
+    let bild = bild_von(app, &clip.id, &q);
+    let res = render(app, src, out, &clip.broadcaster_name, &bild, &q).await;
+    if res.is_ok() {
+        crate::cover::aus_video(app, clip, src, &bild).await;
+    }
     res
 }
 
@@ -693,6 +698,7 @@ async fn endkontrolle(
     // zeigt das Video nur den Ausschnitt, ändert ein anderes Layout nichts
     let aus_fest = q.aus.as_ref().is_some_and(|a| a.zeiten.is_empty());
     let mut bild = bild_von(app, &clip.id, q);
+    crate::cover::aus_video(app, clip, src, &bild).await;
     for runde in 0..2 {
         report("schneidet", if runde == 0 { "wird ins Hochformat gebracht" } else { "wird nach Opus' Vorschlag neu gerendert" });
         render(app, src, out, &clip.broadcaster_name, &bild, q).await?;
@@ -715,6 +721,8 @@ async fn endkontrolle(
         }
         // Opus sieht nur Bilder: ob Spoiler, entscheidet weiter Sonnet
         neu.spoiler = bild.spoiler;
+        // Thumbnail bleibt Sonnets (Opus ändert nur das Hochformat)
+        neu.cover = bild.cover.clone();
         if neu.plan.is_empty() {
             neu.plan = format!("von der Endkontrolle geändert: {}", u.grund.chars().take(200).collect::<String>());
         }

@@ -48,6 +48,8 @@ pub struct Config {
     pub nvidia_asr_cmd: String,
     /// gemalte Marker-Untertitel (scripts/marker/clip_untertitel.py, braucht pillow + cairocffi); leer = gibt es nicht
     pub marker_cmd: String,
+    /// Thumbnail im Marker-Look (scripts/marker/marker_stil.py); leer = gibt es nicht
+    pub cover_cmd: String,
     /// Untertitel über Groqs gehostetes Whisper (OpenAI-artige HTTP-Schnittstelle)
     pub groq_api: String,
     pub groq_model: String,
@@ -93,6 +95,7 @@ impl Config {
             whisper_model: var("WHISPER_MODEL").unwrap_or_else(|| "/opt/whisper/ggml-base.bin".into()),
             whisper_threads: var("WHISPER_THREADS").and_then(|p| p.parse().ok()).unwrap_or(4),
             nvidia_asr_cmd: var("NVIDIA_ASR_CMD").unwrap_or_else(|| "python3 /opt/hype/nvidia-asr.py".into()),
+            cover_cmd: std::env::var("COVER_CMD").unwrap_or_else(|_| "python3 -I /opt/hype/marker/marker_stil.py".into()),
             marker_cmd: std::env::var("MARKER_CMD").unwrap_or_else(|_| "python3 -I /opt/hype/marker/clip_untertitel.py".into()),
             groq_api: var("GROQ_API_URL").unwrap_or_else(|| "https://api.groq.com/openai/v1".into()),
             groq_model: var("GROQ_ASR_MODEL").unwrap_or_else(|| "whisper-large-v3".into()),

@@ -96,11 +96,61 @@ pub struct Bild {
     /// Layout-Wechsel später im Video (oben = Anfang); Zeiten relativ zur gerenderten Quelle
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub wechsel: Vec<Wechsel>,
+    /// Thumbnail im Marker-Look (`cover.rs`); nur `parse` setzt es
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover: Option<Cover>,
+}
+
+/// Angaben fürs Thumbnail: Modelltext/-werte, geprüft in `cover_lesen`
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+pub struct Cover {
+    /// 2–5 Wörter, nur Buchstaben/Ziffern/harmlose Zeichen (`cover_text`)
+    pub text: String,
+    /// Gesicht der kleinen Figur, einer aus `LAUNEN`
+    pub laune: String,
+    /// waagerechte Stelle des Wichtigen im Originalbild, 0..1
+    pub x: f64,
+    /// Sekunde in der gerenderten Quelle (wie `wechsel`); None = Mitte
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zeit_s: Option<f64>,
+}
+
+/// Gesichter, die das Skript kennt
+pub const LAUNEN: [&str; 5] = ["schock", "lachen", "schiel", "zu", "genervt"];
+/// höchstens so viele Zeichen auf dem Thumbnail
+pub const COVER_MAX: usize = 30;
+
+/// Thumbnail-Text ist Modelltext → wie der Hook gesäubert, dazu nur Zeichen, die die gemalte Schrift sicher kennt, am Wortende gekürzt
+pub fn cover_text(roh: &str) -> String {
+    let t: String = hook_saeubern(roh).chars().filter(|c| c.is_alphanumeric() || " .,!?'-".contains(*c)).collect();
+    let mut out = String::new();
+    for w in t.split_whitespace() {
+        if out.chars().count() + w.chars().count() + 1 > COVER_MAX {
+            break;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(w);
+    }
+    out.trim_matches(|c: char| c == '-' || c == ',' || c == '.').trim().to_string()
+}
+
+fn cover_lesen(v: &Value) -> Option<Cover> {
+    if !v.is_object() {
+        return None;
+    }
+    let text = cover_text(v["text"].as_str()?);
+    if text.chars().filter(|c| c.is_alphanumeric()).count() < 3 {
+        return None;
+    }
+    let laune = v["laune"].as_str().map(|l| l.trim().to_lowercase()).filter(|l| LAUNEN.contains(&l.as_str())).unwrap_or_else(|| "schock".into());
+    Some(Cover { text, laune, x: pct(&v["x"]).unwrap_or(0.5), zeit_s: num(&v["zeit_s"]).filter(|t| (0.0..=600.0).contains(t)) })
 }
 
 impl Default for Bild {
     fn default() -> Self {
-        Bild { layout: Layout::Ganz, x: 0.5, y: 0.5, zoom: 1.0, cam: None, plan: String::new(), untertitel_im_bild: false, spoiler: false, hook: String::new(), wechsel: Vec::new() }
+        Bild { layout: Layout::Ganz, x: 0.5, y: 0.5, zoom: 1.0, cam: None, plan: String::new(), untertitel_im_bild: false, spoiler: false, hook: String::new(), wechsel: Vec::new(), cover: None }
     }
 }
 
@@ -108,6 +158,15 @@ impl Bild {
     /// dieses Bild ohne Wechsel, mit Layout/Ausschnitt des Wechsels `w`
     fn mit(&self, w: &Wechsel) -> Bild {
         Bild { layout: w.layout, x: w.x, y: w.y, zoom: w.zoom, wechsel: Vec::new(), ..self.clone() }
+    }
+
+    /// nur das Start-Layout, alle Zeiten weg (sie passen nicht zur Quelle) – Thumbnail dann aus der Mitte
+    pub fn nur_start(&self) -> Bild {
+        let mut b = self.bei(0.0);
+        if let Some(c) = b.cover.as_mut() {
+            c.zeit_s = None;
+        }
+        b
     }
 
     /// Bild mit dem Layout, das zur Zeit `t` gilt (ohne Wechsel) – für Standbilder
@@ -120,6 +179,9 @@ impl Bild {
 
     /// Zeiten der Wechsel verschieben (Quelle beginnt später/früher); was davor liegt, fällt weg
     pub fn wechsel_verschieben(&mut self, um: f64) {
+        if let Some(c) = self.cover.as_mut() {
+            c.zeit_s = c.zeit_s.map(|t| t - um).filter(|t| *t >= 0.0);
+        }
         for w in &mut self.wechsel {
             w.ab_s -= um;
         }
@@ -179,10 +241,16 @@ dann kommt eine Spoiler-Warnung vor das Video. Normales Gameplay, Multiplayer, R
 \"hook\" = kurzer Text, der in den ersten Sekunden groß oben im Video steht und zum Weiterschauen bringt \
 (max. 6 Wörter, Sprache des Streams, locker wie auf TikTok, z. B. \"Eli hat sich eingeschissen\", \"Wie bekommt man so Angst?\", \
 \"Er hat es nicht kommen sehen\"). Neugierig machen, nicht die Pointe verraten, keine Hashtags, keine Emojis, kein reiner Clip-Titel. \
+\"cover\" = Thumbnail zum Video (gemalte Schrift oben, darunter ein Standbild aus dem Clip): \"text\" = 2 bis 5 Wörter in der Sprache \
+des Streams, die neugierig machen (z. B. \"Was war das denn?\", \"Er merkt es nicht\", \"Wer lügt hier?\", \"Der Chat war schuld\"), \
+nicht derselbe Wortlaut wie der Hook, nicht die Pointe verraten, keine Emojis/Hashtags, kein reiner Clip-Titel; \"zeit_s\" = Sekunde im Clip mit dem \
+stärksten Bild (Gesicht in voller Reaktion oder der entscheidende Moment, abzulesen an den Zeitstempeln der Bilder); \"x\" = wo das \
+Wichtige in diesem Bild waagerecht liegt (0 links bis 100 rechts); \"laune\" = Stimmung des Clips: schock, lachen, schiel (verwirrt/peinlich), \
+zu (kann nicht hinsehen/Fail) oder genervt. \
 \"plan\" = 1 Satz, was man sieht und warum so.";
 
 pub const FORMAT: &str = "\"bild\": {\"layout\": \"ganz\"|\"zoom\"|\"geteilt\"|\"cam\", \"x\": 0-100, \"y\": 0-100, \"zoom\": 1-3.5, \
-\"cam\": {\"x\": 0-100, \"y\": 0-100, \"b\": 0-100, \"h\": 0-100} (bei geteilt/cam), \"wechsel\": [{\"ab_s\": Zahl, \"layout\": …, \"x\": …, \"y\": …, \"zoom\": …}], \"untertitel_im_bild\": true|false, \"spoiler\": true|false, \"hook\": \"…\", \"plan\": \"…\"}";
+\"cam\": {\"x\": 0-100, \"y\": 0-100, \"b\": 0-100, \"h\": 0-100} (bei geteilt/cam), \"wechsel\": [{\"ab_s\": Zahl, \"layout\": …, \"x\": …, \"y\": …, \"zoom\": …}], \"untertitel_im_bild\": true|false, \"spoiler\": true|false, \"hook\": \"…\", \"cover\": {\"text\": \"…\", \"zeit_s\": Zahl, \"x\": 0-100, \"laune\": \"schock\"|\"lachen\"|\"schiel\"|\"zu\"|\"genervt\"}, \"plan\": \"…\"}";
 
 fn num(v: &Value) -> Option<f64> {
     v.as_f64().filter(|n| n.is_finite())
@@ -224,6 +292,7 @@ pub fn parse(raw: &Value) -> Option<Bild> {
     out.untertitel_im_bild = b["untertitel_im_bild"].as_bool() == Some(true);
     out.spoiler = b["spoiler"].as_bool() == Some(true);
     out.hook = hook_saeubern(b["hook"].as_str().unwrap_or(""));
+    out.cover = cover_lesen(&b["cover"]);
     out.plan = b["plan"].as_str().unwrap_or("").chars().filter(|c| !c.is_control()).take(300).collect::<String>().trim().to_string();
     Some(out)
 }
@@ -613,8 +682,11 @@ pub fn clear_rendered(app: &App) {
     let Ok(rd) = std::fs::read_dir(preview_dir(app)) else { return };
     for e in rd.flatten() {
         let name = e.file_name().to_string_lossy().to_string();
-        let rendered = (name.ends_with(".jpg") && !name.ends_with(".src.jpg")) || name.ends_with(".mp4") || name.ends_with(".ausschnitt");
-        if rendered {
+        let rendered = (name.ends_with(".jpg") && !name.ends_with(".src.jpg") && !name.ends_with(".cover.jpg")) || name.ends_with(".mp4") || name.ends_with(".ausschnitt");
+        // Thumbnails bleiben (hängen nicht am Hochformat), aber nicht ewig
+        let alt = name.ends_with(".cover.jpg")
+            && e.metadata().ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).is_some_and(|d| d.as_secs() > 7 * 86400);
+        if rendered || alt {
             let _ = std::fs::remove_file(e.path());
         }
     }
@@ -624,7 +696,7 @@ pub async fn forget(app: &App, clip_id: &str) {
     let dir = preview_dir(app);
     let id = crate::tiktok::safe_id(clip_id);
     VIDEO_JOBS.lock().unwrap().remove(&id);
-    for f in [format!("{id}.src.jpg"), format!("{id}.jpg"), format!("{id}.ausschnitt"), format!("{id}.mp4")] {
+    for f in [format!("{id}.src.jpg"), format!("{id}.jpg"), format!("{id}.ausschnitt"), format!("{id}.mp4"), format!("{id}.cover.jpg")] {
         let _ = tokio::fs::remove_file(dir.join(f)).await;
     }
 }
@@ -889,6 +961,27 @@ mod tests {
         assert!(!f.contains("drawtext") && !f.contains("textfile") && !f.contains("trymacs"));
         // Bild endet knapp über der Untertitel-Zeile
         assert!(f.contains(&format!("max({OBEN_MIN},{}-h)", TEXT_Y - TEXT_ABSTAND)));
+    }
+
+    #[test]
+    fn cover_nur_geprueft() {
+        let b = parse(&json!({"bild": {"cover": {"text": "Was {\\an8} war|das $(x) denn?", "zeit_s": 4.5, "x": 80, "laune": "LACHEN"}}})).unwrap();
+        let c = b.cover.unwrap();
+        assert_eq!((c.text.as_str(), c.laune.as_str(), c.x, c.zeit_s), ("Was an8 wardas x denn?", "lachen", 0.8, Some(4.5)));
+        // unbekannte Stimmung → schock; Unsinn-Zeit weg; zu langer Text endet am Wortende
+        let c = parse(&json!({"bild": {"cover": {"text": "Er kann wirklich überhaupt gar nicht mehr aufhören", "zeit_s": -3, "laune": "; rm -rf"}}})).unwrap().cover.unwrap();
+        assert_eq!((c.text.as_str(), c.laune.as_str(), c.zeit_s, c.x), ("Er kann wirklich überhaupt gar", "schock", None, 0.5));
+        // ohne brauchbaren Text kein Cover
+        for v in [json!({"bild": {}}), json!({"bild": {"cover": "x"}}), json!({"bild": {"cover": {"text": "?!"}}}), json!({"bild": {"cover": {"text": 5}}})] {
+            assert!(parse(&v).unwrap().cover.is_none());
+        }
+        // Zeiten wandern mit dem Schnitt; liegt die Stelle davor oder passt die Quelle nicht → Mitte
+        let mut b = parse(&json!({"bild": {"cover": {"text": "Was war das", "zeit_s": 12}}})).unwrap();
+        b.wechsel_verschieben(5.0);
+        assert_eq!(b.cover.as_ref().unwrap().zeit_s, Some(7.0));
+        assert_eq!(b.nur_start().cover.unwrap().zeit_s, None);
+        b.wechsel_verschieben(10.0);
+        assert_eq!(b.cover.unwrap().zeit_s, None);
     }
 
     #[test]

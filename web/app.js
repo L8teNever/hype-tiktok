@@ -370,6 +370,17 @@ function openPreview(id) {
     ? `${p.text || ""} ${(p.tags || []).map((t) => "#" + t).join(" ")}`
     : "(Ohne Browser-Modus kommt das Video als Entwurf ins Postfach – die Beschreibung schreibst du dann in der App.)";
   $("pv-plan").innerHTML = `<b>${esc(bildName(b))}</b>${b && b.plan ? "<br>" + esc(b.plan) : ""}${b && b.hook ? "<br>💬 „" + esc(b.hook) + "“" : ""}`;
+  // Thumbnail im Marker-Look (nur wenn Sonnet eins angegeben hat)
+  const cv = $("pv-cover"), ci = cv.querySelector("img");
+  cv.classList.add("hidden");
+  ci.removeAttribute("src");
+  if (b && b.cover) {
+    const u = `/api/hits/${encodeURIComponent(id)}/cover?t=${Date.now()}`;
+    ci.onload = () => cv.classList.remove("hidden");
+    ci.onerror = () => cv.classList.add("hidden");
+    ci.src = u;
+    cv.href = u;
+  }
   $("pv").classList.remove("hidden");
 }
 // Vorschaubild per fetch: Kopfzeile X-Ausschnitt sagt, ob auf dem Standbild nur der sichtbare Teil (Rest schwarz) gezeigt wird

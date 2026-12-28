@@ -1224,7 +1224,7 @@ Antwortformat:\n{{\"interessant\": true|false, \"score\": 0-10, \"grund\": \"1�
     if let Some(b) = v2.bild.as_mut() {
         match (&v2.schnitt, neu_gesehen) {
             (Some(c), true) => b.wechsel_verschieben(c.start_s - win.start),
-            _ => *b = b.bei(0.0),
+            _ => *b = b.nur_start(),
         }
     }
     // Nacktheit im Ausschnitt → ganz verwerfen (nicht auf den Clip zurückfallen, der liegt mitten darin)

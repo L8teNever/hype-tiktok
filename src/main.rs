@@ -13,6 +13,7 @@ mod helfer;
 mod groq;
 mod nvidia;
 mod config;
+mod cover;
 mod duo;
 mod streamer;
 mod login;
@@ -109,6 +110,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/hits/{id}/youtube", post(youtube_web::hit))
         .route("/lehren/{nr}", delete(abnahme::lehre_loeschen))
         .route("/hits/{id}/preview", get(bild::preview))
+        .route("/hits/{id}/cover", get(cover::get))
         .route("/hits/{id}/preview/video", get(bild::video_get).post(bild::video_start))
         .route("/hits/{id}/preview.mp4", get(bild::video_file_get))
         .route("/tiktok/status", get(tiktok::status))

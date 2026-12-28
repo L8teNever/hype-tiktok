@@ -87,6 +87,13 @@
   `bild::MARKER_Y` über den Hauptteil (vor Warnung/Outro), ASS enthält dann nur noch den Hook. Fehler/kein Skript → klassische ASS-Untertitel.
   PC-Helfer kennt `ut.mov` erst ab der neuen exe (alte lehnt ab → Server rendert). Test: `MARKER=1 GROQ=gut scripts/test/e2e-untertitel.sh`.
   Einstellung `helfer_whisper` (Standard aus, Wunsch des Nutzers): aus = der PC-Helfer rendert nur, Untertitel/Zensur kommen dann nur über NVIDIA.
+- Thumbnail (`cover.rs`): Sonnet setzt `bild.cover{text, zeit_s, x, laune}` → `bild::cover_lesen` (Text über `cover_text` ≤ `COVER_MAX`, `laune` nur aus
+  `LAUNEN`, sonst „schock“; ohne brauchbaren Text kein Cover; Opus-Vorschlag und zweite Sicht behalten es). Gemalt wird NUR mit dem Cover-Maler aus
+  dem Paket des Nutzers (`scripts/marker/marker_stil.py`, Aufruf `COVER_CMD`, leer = keins; jeder Wert als `--name=wert`, Kanalname nur a–z/0–9/_,
+  Figur rot/türkis wie `untertitel_stil`). `cover::aus_video` läuft nach dem Rendern (`fetch_and_render`, `endkontrolle`): Standbild der Quelle bei
+  `zeit_s` (wandert in `wechsel_verschieben` mit; `Bild::nur_start` bzw. Zeit außerhalb → Mitte) → `work/vorschau/<id>.cover.jpg` (bleibt 7 Tage).
+  `GET /api/hits/{id}/cover` liefert es bzw. malt es aus dem Standbild der Clip-Mitte; die Vorschau zeigt es klein (`pv-cover`). Es wird noch
+  NICHT als Cover bei TikTok/YouTube gesetzt. Fehler → kein Thumbnail, nie Abbruch. Test: `MARKER=1 GROQ=gut scripts/test/e2e-untertitel.sh` (`/tmp/e2e-cover.jpg`).
 - NVIDIA-Untertitel (`nvidia.rs`, Einstellungen „NVIDIA-Untertitel“): gehostetes Whisper large-v3 auf build.nvidia.com (Riva gRPC
   `grpc.nvcf.nvidia.com:443`, `function-id` per `NVIDIA_ASR_FUNCTION`, Standard ungeprüft). `scripts/nvidia-asr.py` (pip `nvidia-riva-client`,
   Aufruf `NVIDIA_ASR_CMD`) schickt FLAC 16 kHz mono, schreibt SRT ein Wort je Block; Exit 2 = Limit → `PAUSE_S` (600 s) nur Helfer,
