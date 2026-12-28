@@ -9,7 +9,7 @@ Endet --out auf .mov, kommt nur der Untertitel als transparentes Video heraus.
 
 Zusatz fuer hype-tiktok (sonst unveraendert): --bild BxH --dauer S [--fps N] statt --video (kein Video noetig),
 --band schreibt in die .mov nur den 520 px hohen Streifen (ohne Rand), das Auflegen macht dann der eigene Render.
---ein-happen laesst alle Woerter zusammen stehen (fuer den Hook am Anfang).
+--ein-happen laesst alle Woerter zusammen stehen und hebt alle zugleich hervor (fuer den Hook am Anfang).
 """
 import argparse, json, math, os, random, re, subprocess, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -80,19 +80,19 @@ class Maler:
         k = (gi, akt, boil, pop)
         if k in self.cache: return self.cache[k]
         if len(self.cache) > 40: self.cache.clear()
-        sf = C.ImageSurface(C.FORMAT_ARGB32, self.cw, 520); c = C.Context(sf); lay = self.satz(g); n0 = [i for i in range(len(lay)) if i != akt]
+        sf = C.ImageSurface(C.FORMAT_ARGB32, self.cw, 520); c = C.Context(sf); lay = self.satz(g); aks = list(range(len(lay))) if self.a.ein_happen else ([akt] if akt is not None else []); n0 = [i for i in range(len(lay)) if i not in aks]   # Zusatz: --ein-happen hebt alle Woerter zugleich hervor
         farbe = g[0][4] or self.a.farbe; fa = ROT if farbe == 'rot' else TUERKIS
         def dreh(i, x, y, s, ln):
-            f = 1.16 if pop else 1.07; c.translate(x+ln/2, y-s/2); c.rotate(-.03 if i % 2 else .025); c.scale(f, f); c.translate(-x-ln/2, -y+s/2)
-        if akt is not None:   # Markerbalken ganz unten, damit er keine Nachbarwoerter verdeckt
+            f = 1.16 if pop else 1.0 if self.a.ein_happen else 1.07; c.translate(x+ln/2, y-s/2); c.rotate(-.03 if i % 2 else .025); c.scale(f, f); c.translate(-x-ln/2, -y+s/2)
+        for akt in aks:   # Markerbalken ganz unten, damit er keine Nachbarwoerter verdeckt
             w, x, y, s = lay[akt]; ln = textmass(w)*s; rr = random.Random(gi*7+akt+boil*977); hw = s*1.44; c.save(); dreh(akt, x, y, s, ln)
             q = [(x-s*.16, y-s*.44), (x+ln*.35, y-s*.52), (x+ln*.7, y-s*.50), (x+ln+s*.12, y-s*.57)]
             pinsel(c, rr, q, hw*.98, fa, [.95, 1.05, .98, .92], 3, .10); pinsel(c, rr, q, hw*.7, fa, [1, 1, 1, 1], 2, 0); c.restore()
-        for i in n0+([akt] if akt is not None else []):
+        for i in n0+aks:
             w, x, y, s = lay[i]; ln = textmass(w)*s; c.save()
-            if i == akt: dreh(i, x, y, s, ln)
-            z = zeile(random.Random(gi*101+i), w, x, y, s, max(8, s*.17), TINTE if i == akt and farbe == 'tuerkis' else WEISS, -.02); m = random.Random(gi*31+i*7+boil*131)
-            if i != akt: rand(c, z, s*.17)
+            if i in aks: dreh(i, x, y, s, ln)
+            z = zeile(random.Random(gi*101+i), w, x, y, s, max(8, s*.17), TINTE if i in aks and farbe == 'tuerkis' else WEISS, -.02); m = random.Random(gi*31+i*7+boil*131)
+            if i not in aks: rand(c, z, s*.17)
             for p, b, f, d in z: pinsel(c, m, p, b*1.22, f, d, 1.5, .12)
             c.restore()
         sf.flush(); self.cache[k] = bytes(sf.get_data()); return self.cache[k]

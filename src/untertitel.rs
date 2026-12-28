@@ -451,15 +451,14 @@ const HOOK_GROESSE: &str = "84";
 /// so weit unter der Oberkante des Streifens liegt die Mitte der gemalten Hook-Schrift (ausgemessen bei `HOOK_GROESSE`)
 pub const HOOK_MITTE: i32 = 277;
 
-/// Wortliste für den gemalten Hook: alle Wörter stehen die ganze Zeit, der Markerbalken wandert einmal durch
+/// Wortliste für den gemalten Hook: alle Wörter stehen von Anfang an zusammen und sind alle zugleich markiert, dann geht alles weg
+/// (Wunsch des Nutzers: nicht Wort für Wort wie bei den Untertiteln)
 fn hook_json(hook: &str) -> Option<String> {
     let worte: Vec<String> = hook.split_whitespace().map(marker_wort).collect();
     if worte.is_empty() {
         return None;
     }
-    let je = (HOOK_S - 0.5) / worte.len() as f64;
-    let liste: Vec<serde_json::Value> =
-        worte.iter().enumerate().map(|(i, w)| serde_json::json!({"word": w, "start": i as f64 * je, "end": (i + 1) as f64 * je})).collect();
+    let liste: Vec<serde_json::Value> = worte.iter().map(|w| serde_json::json!({"word": w, "start": 0.0, "end": HOOK_S - 0.4})).collect();
     Some(serde_json::Value::Array(liste).to_string())
 }
 
