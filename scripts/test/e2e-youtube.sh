@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # End-to-End-Test YouTube-Browser-Modus: wie e2e-web.sh, danach muss dasselbe Video als Short bei stub-ytstudio landen.
-# YT_PRIVAT=1 → als „Privat“. YT_KNOPF=1 → Knopf „Zu YouTube“ am Treffer („automatisch“ aus, nichts geht zu TikTok). Erwartet am Ende „E2E YOUTUBE OK“.
+# YT_PRIVAT=1 → als „Privat“. YT_KNOPF=1 → Knopf „Zu YouTube“ am Treffer („automatisch“ aus, nichts geht zu TikTok).
+# YT_NACH=1 → erst nur TikTok („automatisch“ aus), danach Knopf „Auch zu YouTube“ am schon geposteten Clip (Treffer ist dann weg). Erwartet am Ende „E2E YOUTUBE OK“.
 # Voraussetzung: cargo build, node + playwright in /opt/tiktok-web, ffmpeg.
 set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -35,7 +36,7 @@ J='content-type: application/json'
 echo "--- YT Login ohne Sitzung"; curl -s -XPOST $Y/login -H "$J" -d '{"cookie":"[{\"name\":\"PREF\",\"value\":\"GEHEIM123geheim\",\"domain\":\".youtube.com\"}]"}'; echo
 echo "--- YT Login falsch"; curl -s -XPOST $Y/login -H "$J" -d '{"cookie":"SID=falschfalschfalsch; HSID=x"}'; echo
 echo "--- YT Login gut (cookies.txt)"; curl -s -XPOST $Y/login -H "$J" -d '{"cookie":".youtube.com\tTRUE\t/\tTRUE\t0\tSID\tgut\n.youtube.com\tTRUE\t/\tTRUE\t0\tHSID\tGEHEIM123geheim"}'; echo
-echo "--- YT Einstellungen"; curl -s -XPOST $Y/settings -H "$J" -d "{\"privat\":$PRIV,\"max_day\":999,\"auto\":$([ "${YT_KNOPF:-}" = 1 ] && echo false || echo true)}"; echo
+echo "--- YT Einstellungen"; curl -s -XPOST $Y/settings -H "$J" -d "{\"privat\":$PRIV,\"max_day\":999,\"auto\":$([ "${YT_KNOPF:-}${YT_NACH:-}" != "" ] && echo false || echo true)}"; echo
 echo "--- Login falsch";  curl -s -XPOST $A/tiktok/web/login -H 'content-type: application/json' -d '{"cookie":"falschfalschfalsch"}'; echo
 echo "--- Login kaputtes JSON"; curl -s -XPOST $A/tiktok/web/login -H 'content-type: application/json' -d '{"cookie":"[{\"name\":\"sessionid\",\"value\":\"GEHEIM123geheim\""}'; echo
 echo "--- Login gut";     curl -s -XPOST $A/tiktok/web/login -H 'content-type: application/json' -d '{"cookie":"sessionid=gut; x=y"}'; echo
@@ -48,10 +49,11 @@ kill $BP; wait $BP 2>/dev/null
 python3 - "$T/data/state.json" <<'EOF'
 import json, sys
 p = sys.argv[1]; s = json.load(open(p))
-s["hits"].insert(0, {"clip": {"id": "c1", "url": "https://clips.twitch.tv/c1", "broadcaster_name": "XQC", "game": "Just Chatting",
+e = {"clip": {"id": "c1", "url": "https://clips.twitch.tv/c1", "broadcaster_name": "XQC", "game": "Just Chatting",
   "title": "der krasseste moment", "view_count": 5, "created_at": "2026-12-25T00:00:00Z", "thumbnail_url": "", "duration": 4.0},
   "stage1": {"interessant": True, "score": 8}, "stage2": {"interessant": True, "score": 9, "grund": "lustig", "tiktok_idee": "Hook: \"Er hat es WIRKLICH gemacht\" #wow"},
-  "checked_at": 1, "hit": True})
+  "checked_at": 1, "hit": True}
+s["hits"].insert(0, e); s["recent"].insert(0, dict(e))
 json.dump(s, open(p, "w"))
 EOF
 "$ROOT/target/debug/hype-tiktok" >> "$T/server.log" 2>&1 & BP=$!
@@ -68,6 +70,13 @@ for i in $(seq 1 60); do
   case "$st" in gepostet*|fehler*) break;; esac; sleep 2
 done
 echo "--- Ergebnis: $st"
+if [ "${YT_NACH:-}" = 1 ]; then
+  sleep 4
+  VOR=$(curl -s 127.0.0.1:9912/log | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')
+  WEG=$(curl -s $A/state | python3 -c 'import json,sys; d=json.load(sys.stdin); print(int(not d["hits"] and any(p["id"]=="c1" for p in d["posted"])))')
+  echo "--- Auch zu YouTube (vorher bei YouTube: $VOR, Treffer weg und gepostet: $WEG)"
+  curl -s -XPOST $A/hits/c1/youtube | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("hand"), d.get("wartet"), d.get("error"))'
+fi
 echo "--- Stub hat bekommen:"; curl -s 127.0.0.1:9911/log; echo
 for i in $(seq 1 45); do
   n=$(curl -s 127.0.0.1:9912/log | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))'); [ "$n" != 0 ] && break; sleep 2
@@ -90,6 +99,7 @@ if [ "${YT_KNOPF:-}" = 1 ]; then
   echo "--- Knopf: TikTok-Uploads $TT, zweiter Klick $NOCHMAL, Treffer noch da $DA"
   [ "$TT" = 0 ] && [ "$NOCHMAL" = 409 ] && [ "$DA" = 1 ] || OK=0
 fi
+if [ "${YT_NACH:-}" = 1 ]; then [ "$VOR" = 0 ] && [ "$WEG" = 1 ] || OK=0; fi
 echo "--- YT Reste:"; ls "$T/data/work/youtube" 2>/dev/null | tr '\n' ' '; ls "$T/data" | grep -c "youtube-web-cookie"
 echo "--- YT Logout"; curl -s -XPOST $Y/logout | head -c 120; echo
 echo "--- Screenshot:"; curl -s -o /dev/null -w '%{http_code} %{content_type} %{size_download}\n' $A/tiktok/web/screenshot

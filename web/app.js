@@ -434,7 +434,7 @@ function ttButton(h) {
   return `<button class="tt-go" data-tt="${esc(h.clip.id)}" title="${(state.data.settings || {}).tiktok_privat ? "Zu TikTok posten (Nur ich)" : "Öffentlich auf TikTok posten"}">${label}</button>`;
 }
 
-$("hits").onclick = $("rejected").onclick = async (e) => {
+$("hits").onclick = $("rejected").onclick = $("posted").onclick = async (e) => {
   const btn = e.target.closest("[data-pv],[data-tt],[data-yt],[data-del]");
   if (!btn) return;
   const d = btn.dataset;
@@ -910,10 +910,23 @@ function renderPosted() {
       z.yt ? (ytLink ? `<a class="yt-da" href="${esc(z.yt.url)}" target="_blank" rel="noopener">${ytText} ↗</a>` : `<span class="yt-da">${ytText}</span>`) : "",
       wartet ? `<span class="fehlt">YouTube: wartet auf Upload</span>` : "",
     ].join("");
+    // Knopf für die Plattform, auf der der Clip noch fehlt
+    let nach = "";
+    if (z.tt && !z.yt && !wartet) {
+      const l = ytLage(z.id);
+      if (l.art === "rendert") nach = `<span class="fehlt">YouTube: wird vorbereitet ${esc(l.detail)}</span>`;
+      else if (ytStand.connected) nach = (l.art === "fehler" ? `<span class="fehlt">YouTube: Fehler – ${esc(l.detail)}</span>` : "")
+        + `<button class="yt-go" data-yt="${esc(z.id)}" title="Diesen Clip auch als Short auf YouTube hochladen (${ytStand.privat ? "privat" : "öffentlich"})">${l.art === "fehler" ? "↻ YouTube nochmal" : "▶ Auch zu YouTube"}</button>`;
+    } else if (!z.tt && z.yt) {
+      const h = (state.data.hits || []).find((x) => sauber(x.clip.id) === z.id);
+      const st = h && h.tiktok ? h.tiktok.status : "";
+      if (h && (!st || st === "fehler" || st === "abgelehnt")) nach = `<button class="tt-go" data-tt="${esc(h.clip.id)}" data-sofort="1" title="Diesen Clip als Nächstes auch auf TikTok posten (ohne Endkontrolle)">♪ Auch zu TikTok</button>`;
+      else if (h) nach = `<span class="fehlt">TikTok: ${esc(TT_LABEL[st] || st)}</span>`;
+    }
     const info = [z.channel, z.tt ? (TT_LABEL[z.tt.status] || z.tt.status) : "", z.tt ? z.tt.detail : ""].filter(Boolean).map(esc).join(" · ");
     return `<div class="item posted">
       <div><b>${esc(z.title)}</b>
-        ${info ? `<div class="reason">${info}</div>` : ""}<div class="wo">${wo}</div></div>
+        ${info ? `<div class="reason">${info}</div>` : ""}<div class="wo">${wo}${nach}</div></div>
       <span class="when">${ago(z.at)}</span>
     </div>`;
   }).join("");

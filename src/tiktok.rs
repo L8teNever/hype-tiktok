@@ -583,7 +583,7 @@ pub struct Quelle {
 /// Sonnets Bild für diese Quelle: passen die Wechsel-Zeiten nicht (Schnitt gewollt, Clip geladen) → nur das Start-Layout
 fn bild_von(app: &App, clip_id: &str, q: &Quelle) -> crate::bild::Bild {
     let st = app.state.lock().unwrap();
-    let b = st.hits.iter().find(|h| h.clip.id == clip_id).and_then(|h| h.stage2.as_ref()).and_then(|v| v.bild.clone()).unwrap_or_default();
+    let b = st.eintrag(clip_id).and_then(|h| h.stage2.as_ref()).and_then(|v| v.bild.clone()).unwrap_or_default();
     if q.duo.is_some() {
         // Quelle ist schon 1080×1920 (zwei Sichten übereinander) → nur einpassen, Sonnets/Opus' Layout gilt dafür nicht
         let cover = if q.zeiten_ok { b.cover } else { b.nur_start().cover };
@@ -618,7 +618,7 @@ pub async fn fetch_source(
 ) -> anyhow::Result<Quelle> {
     let (schnitt, kuerzen, partner, x_oben, zensur) = {
         let st = app.state.lock().unwrap();
-        let v = st.hits.iter().find(|h| h.clip.id == clip.id).and_then(|h| h.stage2.as_ref());
+        let v = st.eintrag(&clip.id).and_then(|h| h.stage2.as_ref());
         // Streifen der eigenen Sicht: Sonnets x, wenn es eins gewählt hat (zoom/geteilt), sonst Mitte
         let x = v.and_then(|v| v.bild.as_ref()).filter(|b| matches!(b.layout, crate::bild::Layout::Zoom | crate::bild::Layout::Geteilt)).map_or(0.5, |b| b.x);
         let partner = v.and_then(|v| v.partner.clone()).filter(|_| st.settings.zweite_sicht);

@@ -265,3 +265,5 @@ button.yt-go { background: linear-gradient(135deg, #e62117, #ff5a4f); box-shadow
 .wo .yt-da { border-color: #ff4e45; }
 .wo .beide { background: var(--ok); border-color: var(--ok); color: #06140c; }
 .wo .fehlt { color: var(--faint); font-weight: 500; }
+.wo button { min-height: 32px; padding: 4px 14px; font-size: 13px; border-radius: 999px; }
+@media (max-width: 759px) { .wo button { min-height: 44px; } }

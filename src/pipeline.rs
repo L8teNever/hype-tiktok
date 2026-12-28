@@ -377,6 +377,11 @@ pub struct Posted {
 }
 
 impl PipelineState {
+    /// Treffer oder – wenn er schon gepostet und aus den Treffern genommen ist – sein Verlauf-Eintrag
+    pub fn eintrag(&self, id: &str) -> Option<&Entry> {
+        self.hits.iter().find(|h| h.clip.id == id).or_else(|| self.recent.iter().find(|h| h.hit && h.clip.id == id))
+    }
+
     /// Treffer, die schon auf TikTok sind, aus der Liste nehmen: Upload in `posted` merken (Tageslimit),
     /// Ergebnis an den Verlauf-Eintrag hängen. Gibt die IDs zurück (Vorschau-Dateien aufräumen).
     pub fn sweep_posted(&mut self) -> Vec<String> {

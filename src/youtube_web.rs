@@ -223,7 +223,7 @@ fn auftraege(app: &App) -> Vec<Auftrag> {
 /// Idee/Beschreibung von Sonnet zum Treffer (leer, wenn es ihn nicht mehr gibt)
 fn idee(app: &App, clip_id: &str) -> String {
     let st = app.state.lock().unwrap();
-    st.hits.iter().find(|h| h.clip.id == clip_id).and_then(|h| h.stage2.as_ref()).map(|v| v.tiktok_idee.clone()).unwrap_or_default()
+    st.eintrag(clip_id).and_then(|h| h.stage2.as_ref()).map(|v| v.tiktok_idee.clone()).unwrap_or_default()
 }
 
 fn weg(app: &App, id: &str) {
@@ -450,13 +450,14 @@ pub async fn logout(State(app): State<App>) -> Json<Value> {
 }
 
 /// POST /api/hits/{id}/youtube – Knopf „Zu YouTube“: Treffer rendern (oder die fertige Video-Vorschau nehmen) und
-/// in die Schlange legen, unabhängig von TikTok und von „automatisch“. Tageslimit und Sichtbarkeit gelten wie sonst.
+/// in die Schlange legen, unabhängig von TikTok und von „automatisch“. Geht auch für schon auf TikTok gepostete Clips
+/// (Reiter „Gepostet“, Knopf „Auch zu YouTube“): der Treffer ist dann weg, gelesen wird sein Verlauf-Eintrag. Tageslimit und Sichtbarkeit gelten wie sonst.
 pub async fn hit(State(app): State<App>, Path(id): Path<String>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let err = |c: StatusCode, m: &str| (c, Json(json!({"error": m})));
     let sid = sicher(&id);
     let clip = {
         let st = app.state.lock().unwrap();
-        st.hits.iter().find(|h| h.clip.id == id).map(|h| h.clip.clone())
+        st.eintrag(&id).map(|h| h.clip.clone())
     };
     let Some(clip) = clip.filter(|_| !sid.is_empty() && sid == id) else {
         return Err(err(StatusCode::NOT_FOUND, "Treffer unbekannt"));
