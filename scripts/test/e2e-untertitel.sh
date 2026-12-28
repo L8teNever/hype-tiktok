@@ -175,12 +175,14 @@ fi
 ffmpeg -loglevel error -y -ss 1.2 -i "$V" -frames:v 1 /tmp/e2e-ut-$UT.jpg
 if [ "${ZENSUR:-0}" = 1 ] && [ "${WECHSEL:-0}" != 1 ]; then
   # (mit WECHSEL zeigt das Bild bei 3 s nur die Facecam – die Messstelle passt nur zum Layout „geteilt“)
-  # abgedeckter Bereich: im Spiel-Teil (unten) schwarz, daneben weiter Bild
+  # abgedeckter Bereich: im Spiel-Teil (unten) verpixelt = einfarbige Klötzchen (kleinste Spanne hell–dunkel in 10×10 an 4 Stellen ≈ 0),
+  # ohne Zensur liegt dort das feine Testmuster; daneben weiter Bild
   ffmpeg -loglevel error -y -ss 3.0 -i "$V" -frames:v 1 /tmp/e2e-zensur.jpg
-  hell() { ffmpeg -loglevel error -ss 3.0 -i "$V" -frames:v 1 -vf "crop=20:20:$1:$2,format=gray" -f rawvideo - | python3 -c 'import sys; b=sys.stdin.buffer.read(); print(sum(b)//max(1,len(b)))'; }
-  IN=$(hell 530 1300); AUS=$(hell 100 1300)
-  echo "Zensur: Helligkeit im Bereich $IN, daneben $AUS"
-  [ "$IN" -lt 30 ] && [ "$AUS" -gt 40 ] || { echo "Bereich nicht abgedeckt"; fail=1; }
+  mess() { ffmpeg -loglevel error -ss 3.0 -i "$V" -frames:v 1 -vf "crop=10:10:$1:$2,format=gray" -f rawvideo - | python3 -c "import sys; b=sys.stdin.buffer.read(); print($3)"; }
+  IN=255; for dx in 0 12 24 36; do S=$(mess $((520+dx)) 1300 'max(b)-min(b)'); [ "$S" -lt "$IN" ] && IN=$S; done
+  AUS=$(mess 100 1300 'sum(b)//max(1,len(b))')
+  echo "Zensur: kleinste Spanne im Bereich $IN, Helligkeit daneben $AUS"
+  [ "$IN" -lt 8 ] && [ "$AUS" -gt 40 ] || { echo "Bereich nicht verpixelt"; fail=1; }
 fi
 if [ "${SPRECHER:-0}" = 1 ]; then
   for z in 1.2 1.9; do ffmpeg -loglevel error -y -ss $z -i "$V" -frames:v 1 /tmp/e2e-sprecher-$z.jpg; done

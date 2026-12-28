@@ -71,7 +71,7 @@ pub struct Rect {
     pub h: f64,
 }
 
-/// Bereich des Originalbilds, der im Video schwarz abgedeckt wird (Anteile 0..1; nur über `parse` gesetzt)
+/// Bereich des Originalbilds, der im Video verpixelt wird (Anteile 0..1; nur über `parse` gesetzt)
 #[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq)]
 pub struct Zensur {
     pub x: f64,
@@ -296,7 +296,7 @@ nicht derselbe Wortlaut wie der Hook, nicht die Pointe verraten, keine Emojis/Ha
 stärksten Bild (Gesicht in voller Reaktion oder der entscheidende Moment, abzulesen an den Zeitstempeln der Bilder); \"x\" = wo das \
 Wichtige in diesem Bild waagerecht liegt (0 links bis 100 rechts); \"laune\" = Stimmung des Clips: schock, lachen, schiel (verwirrt/peinlich), \
 zu (kann nicht hinsehen/Fail) oder genervt. \
-\"zensur\" (optional, meist leer) = Bereiche des Bildes, die im Video schwarz abgedeckt werden müssen, weil sie nicht veröffentlicht \
+\"zensur\" (optional, meist leer) = Bereiche des Bildes, die im Video verpixelt werden müssen, weil sie nicht veröffentlicht \
 werden dürfen: private Daten (Adresse, Telefonnummer, E-Mail, bürgerlicher Name, Ausweis, Kontodaten, Passwörter, Schlüssel/Tokens, \
 private Chats/Nachrichten fremder Personen), ein kurz eingeblendetes anstößiges Bild oder klar beleidigende/hasserfüllte Schrift. \
 Je Bereich ein Rechteck im Originalbild in Prozent (x, y = linke obere Ecke, b = Breite, h = Höhe), eng um die Stelle; ist sie nur \
@@ -378,35 +378,52 @@ fn zensur_lesen(v: &Value) -> Vec<Zensur> {
         .collect()
 }
 
-/// Filterstück, das die Bereiche schwarz abdeckt (nur Zahlen; leer = nichts abzudecken) – läuft auf dem Originalbild
-pub fn zensur_kette(zs: &[Zensur]) -> String {
-    zs.iter()
-        .take(ZENSUR_MAX)
-        .map(|z| {
-            let wann = match (z.von_s, z.bis_s) {
-                (Some(v), Some(b)) => format!(":enable='between(t,{},{})'", f((v - ZENSUR_ZEIT_S).max(0.0)), f(b + ZENSUR_ZEIT_S)),
-                _ => String::new(),
-            };
-            format!(
-                "drawbox=x='iw*{}':y='ih*{}':w='iw*{}':h='ih*{}':color=black:t=fill{wann}",
-                f(z.x.clamp(0.0, 1.0)),
-                f(z.y.clamp(0.0, 1.0)),
-                f(z.w.clamp(0.0, 1.0)),
-                f(z.h.clamp(0.0, 1.0))
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(",")
+/// Kantenlänge der Klötzchen beim Verpixeln (Pixel im Originalbild)
+const ZENSUR_KLOTZ: u32 = 32;
+
+/// Graph-Stück, das die Bereiche verpixelt (nur Zahlen; leer = nichts abzudecken) – läuft auf dem Originalbild.
+/// Beginnt mit `ein` (z. B. `[0:v]`) und endet OHNE Ausgangs-Label: der Aufrufer hängt `,filter` oder `[label]` an.
+/// Je Bereich: Ausschnitt (auf ganze Klötzchen aufgerundet) klein und ohne Glätten wieder groß rechnen, dann darüberlegen.
+pub fn zensur_graph(ein: &str, zs: &[Zensur]) -> String {
+    let zs: Vec<&Zensur> = zs.iter().take(ZENSUR_MAX).collect();
+    if zs.is_empty() {
+        return String::new();
+    }
+    let k = ZENSUR_KLOTZ;
+    let mut out = format!("{ein}split={}[zb0]", zs.len() + 1);
+    for i in 0..zs.len() {
+        out.push_str(&format!("[zr{i}]"));
+    }
+    for (i, z) in zs.iter().enumerate() {
+        let (x, y, w, h) = (f(z.x.clamp(0.0, 1.0)), f(z.y.clamp(0.0, 1.0)), f(z.w.clamp(0.0, 1.0)), f(z.h.clamp(0.0, 1.0)));
+        out.push_str(&format!(
+            ";[zr{i}]crop=w='max({k},min(ceil(iw*{w}/{k})*{k},floor(iw/{k})*{k}))':h='max({k},min(ceil(ih*{h}/{k})*{k},floor(ih/{k})*{k}))':x='min(iw*{x},iw-ow)':y='min(ih*{y},ih-oh)',scale=w='iw/{k}':h='ih/{k}':flags=area,scale=w='iw*{k}':h='ih*{k}':flags=neighbor[zp{i}]"
+        ));
+    }
+    for (i, z) in zs.iter().enumerate() {
+        let wann = match (z.von_s, z.bis_s) {
+            (Some(v), Some(b)) => format!(":enable='between(t,{},{})'", f((v - ZENSUR_ZEIT_S).max(0.0)), f(b + ZENSUR_ZEIT_S)),
+            _ => String::new(),
+        };
+        out.push_str(&format!(
+            ";[zb{i}][zp{i}]overlay=x='min(main_w*{},main_w-overlay_w)':y='min(main_h*{},main_h-overlay_h)'{wann}",
+            f(z.x.clamp(0.0, 1.0)),
+            f(z.y.clamp(0.0, 1.0))
+        ));
+        if i + 1 < zs.len() {
+            out.push_str(&format!("[zb{}]", i + 1));
+        }
+    }
+    out
 }
 
 /// Abdecken vor allem anderen: jeder Zweig des Graphen liest statt `[0:v]` das abgedeckte Bild
 fn zensiert(graph: String, zs: &[Zensur]) -> String {
-    let kette = zensur_kette(zs);
     let n = graph.matches("[0:v]").count();
-    if kette.is_empty() || n == 0 {
+    let mut out = zensur_graph("[0:v]", zs);
+    if out.is_empty() || n == 0 {
         return graph;
     }
-    let mut out = format!("[0:v]{kette}");
     if n > 1 {
         out.push_str(&format!(",split={n}"));
     }
@@ -425,12 +442,15 @@ fn zensiert(graph: String, zs: &[Zensur]) -> String {
 
 /// Standbild abdecken (Thumbnail): schreibt `nach`; false = nichts abzudecken oder Fehler (dann `von` NICHT ungeprüft nehmen, wenn `zs` nicht leer ist)
 pub async fn standbild_abdecken(app: &App, von: &FsPath, nach: &FsPath, zs: &[Zensur]) -> bool {
-    let kette = zensur_kette(zs);
-    if kette.is_empty() {
+    let graph = zensur_graph("[0:v]", zs);
+    if graph.is_empty() {
         return false;
     }
     let mut cmd = tokio::process::Command::new(&app.cfg.ffmpeg_bin);
-    cmd.args(["-y", "-loglevel", "error", "-i"]).arg(von).args(["-vf", &kette, "-frames:v", "1", "-q:v", "3"]).arg(nach);
+    cmd.args(["-y", "-loglevel", "error", "-i"])
+        .arg(von)
+        .args(["-filter_complex", &format!("{graph}[v]"), "-map", "[v]", "-frames:v", "1", "-q:v", "3"])
+        .arg(nach);
     crate::tiktok::run_cmd(cmd, "ffmpeg (Standbild abdecken)", 60).await.is_ok()
 }
 
@@ -1137,10 +1157,11 @@ mod tests {
         let f = filter(&b, None, None, "t", None);
         // jeder Zweig liest das abgedeckte Bild, das Original nur noch einmal
         assert_eq!(f.matches("[0:v]").count(), 1);
-        assert!(f.starts_with("[0:v]drawbox=x='iw*0.0900'") && f.contains(",split=2[zq0][zq1];[zq0]crop") && f.contains(":enable='between(t,7.5000,12.5000)'"));
+        assert!(f.starts_with("[0:v]split=4[zb0][zr0][zr1][zr2];[zr0]crop=w='max(32,min(ceil(iw*0.3200/32)*32") && f.contains("overlay=x='min(main_w*0.0900,"));
+        assert!(f.contains(",split=2[zq0][zq1];[zq0]crop") && f.contains(":enable='between(t,7.5000,12.5000)'"));
         assert!(!f.contains("movie") && !f.contains("passwd"));
         // ohne Zensur bleibt der Graph wie er war
-        assert!(!filter(&Bild::default(), None, None, "t", None).contains("drawbox"));
+        assert!(!filter(&Bild::default(), None, None, "t", None).contains("[zb0]"));
         // Standbild: nur was zu der Zeit gilt, ohne Zeit; unpassende Zeiten → immer
         assert_eq!((b.bei(2.0).zensur.len(), b.bei(10.0).zensur.len()), (2, 3));
         assert!(b.nur_start().zensur.iter().all(|z| z.von_s.is_none()) && b.nur_start().zensur.len() == 3);

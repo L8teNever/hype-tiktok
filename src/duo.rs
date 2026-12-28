@@ -218,9 +218,9 @@ pub async fn mischen(app: &App, src: &Path, p: &Partner, start_s: f64, spiel_s: 
             )
         };
         // abzudeckende Bereiche gelten fürs eigene Originalbild → vor dem Zuschneiden (nur Zahlen)
-        let ab_decken = crate::bild::zensur_kette(zensur);
-        let ab_decken = if ab_decken.is_empty() { String::new() } else { format!("{ab_decken},") };
-        let graph = format!("[0:v]{ab_decken}{}[o];[1:v]{}[u];[o][u]vstack=shortest=1,format=yuv420p[v]", streifen(x), streifen(0.5));
+        let ab_decken = crate::bild::zensur_graph("[0:v]", zensur);
+        let ab_decken = if ab_decken.is_empty() { "[0:v]".to_string() } else { format!("{ab_decken},") };
+        let graph = format!("{ab_decken}{}[o];[1:v]{}[u];[o][u]vstack=shortest=1,format=yuv420p[v]", streifen(x), streifen(0.5));
         let mut cmd = tokio::process::Command::new(&app.cfg.ffmpeg_bin);
         cmd.args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
             .arg(src)

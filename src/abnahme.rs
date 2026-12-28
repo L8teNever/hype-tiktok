@@ -129,8 +129,8 @@ Dritter)? Dann ebenfalls \"verstoss\": true und im \"grund\" kurz, was gesagt wu
         .unwrap_or_default();
     let quelle_txt = if quelle {
         "\n- quelle.jpg: 9 Bilder aus dem ORIGINAL-Clip (16:9) – darauf beziehen sich alle Koordinaten im Hochformat. \
-Schwarze Rechtecke im fertigen Video sind absichtlich abgedeckte Bereiche (\"zensur\"); veröffentlicht wird nur das fertige Video – \
-was dort abgedeckt ist, zählt nicht als Verstoß. Ist im fertigen Video noch etwas zu sehen, das abgedeckt gehört, schlage ein \"bild\" mit \"zensur\" vor."
+Grob verpixelte Rechtecke im fertigen Video sind absichtlich unkenntlich gemachte Bereiche (\"zensur\"); veröffentlicht wird nur das fertige Video – \
+was dort verpixelt ist, zählt nicht als Verstoß. Ist im fertigen Video noch etwas zu erkennen, das verpixelt gehört, schlage ein \"bild\" mit \"zensur\" vor."
     } else {
         ""
     };
