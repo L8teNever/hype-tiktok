@@ -372,6 +372,20 @@ async fn upload(app: &App, video: &FsPath, titel: &str, text: &str, privat: bool
     Ok(if ok { url.to_string() } else { String::new() })
 }
 
+/// Aufrufe und Einschränkungen je Short aus dem Studio lesen (ändert nichts; wartet, bis kein Upload läuft)
+pub async fn stats(app: &App) -> anyhow::Result<Value> {
+    let _guard = LAUF.lock().await;
+    if !load(app).verbunden {
+        anyhow::bail!("YouTube ist nicht verbunden");
+    }
+    let (profil, bild) = (profile_dir(app), app.cfg.work_dir().join("youtube-web-statistik.png"));
+    let args = [FsPath::new("stats"), profil.as_path(), bild.as_path()];
+    tokio::select! {
+        r = run_script(app, &args, 4 * 60) => r,
+        _ = ABBRUCH.notified() => anyhow::bail!("YouTube wurde getrennt"),
+    }
+}
+
 // ---------- API ----------
 
 pub fn status_json(app: &App) -> Value {

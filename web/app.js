@@ -156,6 +156,7 @@ async function refresh() {
   refreshStreamer();
   refreshGroq();
   refreshYoutube();
+  refreshStatistik();
   if (!state.settingsDirty) fillSettings();
 }
 
@@ -939,6 +940,62 @@ function renderPosted() {
     </div>`;
   }).join("");
 }
+
+// ---------- Statistik (Aufrufe je Video, Hinweise der Plattformen) ----------
+let statZeit = 0, statLaeuft = false;
+const zahlDe = (n) => Number(n || 0).toLocaleString("de-DE");
+async function refreshStatistik(sofort) {
+  if (!sofort && Date.now() - statZeit < (statLaeuft ? 5000 : 60000)) return;
+  statZeit = Date.now();
+  try { renderStatistik(await api("/statistik")); } catch { /* nächster Durchlauf */ }
+}
+
+function renderStatistik(d) {
+  statLaeuft = !!d.laeuft;
+  const tage = d.tage || [];
+  const seiten = [["tiktok", "TikTok", "music_note", "stat-tt"], ["youtube", "YouTube", "smart_display", "stat-yt"]];
+  const heute = tage[tage.length - 1], davor = tage[tage.length - 2];
+  let warn = "", info = [];
+  $("stat-zahlen").innerHTML = seiten.map(([k, name, icon]) => {
+    const s = d[k] || {}, v = s.videos || [];
+    if (!d.verbunden[k] && !v.length) return `<div class="stat-zahl aus"><span>${ic(icon)}${name}</span><b>–</b><small>nicht verbunden</small></div>`;
+    const sum = v.reduce((a, x) => a + (x.views || 0), 0);
+    const plus = heute && davor && heute[k] != null && davor[k] != null ? heute[k] - davor[k] : null;
+    return `<div class="stat-zahl"><span>${ic(icon)}${name}</span><b>${s.stand ? zahlDe(sum) : "–"}</b>
+      <small>${s.stand ? `${v.length} Videos${plus != null && plus >= 0 ? ` · +${zahlDe(plus)} seit dem Vortag` : ""}` : "noch nicht gelesen"}</small></div>`;
+  }).join("");
+  seiten.forEach(([k, name, , box]) => {
+    const s = d[k] || {}, v = s.videos || [];
+    if (s.konto) warn += `<div class="stat-hinweis">${ic("warning")}<span><b>${name}-Konto:</b> ${esc(s.konto)}</span></div>`;
+    v.filter((x) => x.hinweis).forEach((x) => {
+      warn += `<div class="stat-hinweis">${ic("warning")}<span><b>${name}:</b> „${esc(x.text || x.id)}“ – ${esc(x.hinweis)}</span></div>`;
+    });
+    if (s.fehler) info.push(`${name}: ${s.fehler}`);
+    else if (s.stand) info.push(`${name}: Stand ${ago(s.stand)}`);
+    $(box).classList.toggle("hidden", !v.length);
+    $(box).querySelector(".list").innerHTML = v.map((x) => {
+      const link = /^https:\/\/(www\.tiktok\.com|youtu\.be)\//.test(x.url || "");
+      const titel = esc(x.text || "Video " + x.id);
+      return `<div class="item posted">
+        <div>${link ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">${titel}</a>` : `<b>${titel}</b>`}
+          ${x.hinweis ? `<div class="reason warn">${ic("warning")}${esc(x.hinweis)}</div>` : ""}</div>
+        <span class="when stat-werte"><span title="Aufrufe">${ic("visibility")}${zahlDe(x.views)}</span>${x.likes ? `<span title="Likes">${ic("favorite-fill")}${zahlDe(x.likes)}</span>` : ""}${x.kommentare ? `<span title="Kommentare">${ic("chat_bubble-fill")}${zahlDe(x.kommentare)}</span>` : ""}${x.at ? `<span>${ago(x.at)}</span>` : ""}</span>
+      </div>`;
+    }).join("");
+  });
+  const gelesen = seiten.some(([k]) => (d[k] || {}).stand);
+  $("stat-warn").innerHTML = warn || (gelesen ? `<div class="stat-hinweis gut">${ic("check_circle")}<span>Keine Hinweise oder Sperren an den Videos gefunden.</span></div>` : "");
+  $("stat-info").textContent = d.laeuft ? "Liest gerade die Zahlen aus dem Studio …" : info.join(" · ") || "Die Zahlen werden alle 6 Stunden aus TikTok Studio und YouTube Studio gelesen.";
+  $("stat-neu").disabled = !!d.laeuft || !(d.verbunden.tiktok || d.verbunden.youtube);
+}
+
+$("stat-neu").onclick = async () => {
+  $("stat-neu").disabled = true;
+  try { await api("/statistik", { method: "POST" }); } catch { /* Anzeige folgt */ }
+  statLaeuft = true;
+  $("stat-info").textContent = "Liest gerade die Zahlen aus dem Studio …";
+  setTimeout(() => refreshStatistik(true), 1500);
+};
 
 function renderRecent() {
   renderPosted();

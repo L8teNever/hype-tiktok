@@ -244,5 +244,13 @@
   Titel/Beschreibung: `fill` wartet, bis Studio den Titel vorbelegt hat (`ruhig`), setzt den Cursor per Skript ins Feld, liest nach dem Schreiben
   zurück und `texteStimmen` prüft beide Felder noch zweimal (Studio setzt den Titel sonst auf den Dateinamen zurück und zieht den Fokus dorthin →
   Hashtags landeten im Titel); stimmt es nicht → Abbruch statt Post. Test: `STUB_SPRUNG=1 scripts/test/e2e-youtube.sh`.
+- Statistik (`statistik.rs`, Karte „Aufrufe“ oben im Reiter „Gepostet“, `renderStatistik` in app.js): beide Browser-Skripte kennen den
+  Befehl `stats <profil> <shot>` (nur lesen, gleiche Sitzung/VPN/Sperre wie der Upload, ohne Sonnet-Hilfe, kein Captcha-Lösen, keine
+  Wiederholung). TikTok: `/tiktokstudio/content`, Zahlen aus den JSON-Antworten der Seite (`videosAus` sucht Einträge mit ID + Aufrufen,
+  Rückfall Seiten-Zeilen bzw. eigenes Profil), Hinweis = nur Feldnamen wie `takeDown`. YouTube: Studio-Liste `/videos/short`
+  (`ytcp-video-row`, Spalte „Restrictions“), Kanal-Hinweis von der Übersicht. Der Arbeiter liest alle `ALT_S` (6 h) bzw. per Knopf
+  (`POST /api/statistik`), merkt alles in `/data/statistik.json` (0600; je Tag die Summe für „seit dem Vortag“). Skript-Ausgabe ist fremder
+  Text: `lesen` lässt nur IDs aus festen Zeichen und Zahlen durch, Texte über `sauber`, Links baut nur der Code. Fehler/nichts gefunden →
+  alte Zahlen bleiben, Meldung in der Karte. Gegen die echten Studios ungeprüft (nur Nachbauten `stub-studio`/`stub-ytstudio`).
 - Texte und Kommentare auf Deutsch.
 - Prüfen: `cargo build --locked` ohne Warnungen, `cargo test`; Oberfläche im Browser testen.

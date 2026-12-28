@@ -77,6 +77,15 @@ http.createServer((req, res) => {
     return req.on("end", () => { try { log.push(JSON.parse(b)); } catch { /* egal */ } res.end("ok"); });
   }
   if (url.pathname === "/login") return res.end("<h1>Sign in</h1>");
+  // Inhalts-Liste (Statistik)
+  if (url.pathname === "/videos") {
+    if (!/(^|;\s*)SID=gut(;|$)/.test(req.headers.cookie || "")) { res.writeHead(302, { location: "/login" }); return res.end(); }
+    const zeile = (id, titel, views, hinweis) => `<ytcp-video-row style="display:block"><a id="video-title" href="/video/${id}/edit">${titel}</a>
+      <div class="tablecell-visibility">Public</div><div class="tablecell-restrictions">${hinweis}</div>
+      <div class="tablecell-views">${views}</div><div class="tablecell-comments">2</div></ytcp-video-row>`;
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    return res.end(`<html><body>${zeile("abcDEF12345", "Er fällt einfach um", "1,234", "None")}${zeile("zzzYYY98765", "Mit Musik", "56", "Copyright")}</body></html>`);
+  }
   if (url.pathname === "/upload") {
     if (!/(^|;\s*)SID=gut(;|$)/.test(req.headers.cookie || "")) { res.writeHead(302, { location: "/login" }); return res.end(); }
     res.writeHead(200, { "content-type": "text/html; charset=utf-8" });

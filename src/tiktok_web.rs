@@ -365,6 +365,13 @@ pub async fn upload(app: &App, video: &FsPath, caption: &str, tags: &[String], p
     }
 }
 
+/// Aufrufe je Video aus dem Studio lesen (ändert nichts am Konto; wartet, bis kein Upload läuft)
+pub async fn stats(app: &App) -> anyhow::Result<Value> {
+    let _guard = app.tiktok_web_lock.lock().await;
+    let bild = app.cfg.work_dir().join("tiktok-web-statistik.png");
+    run_script(app, &[FsPath::new("stats"), &profile_dir(app), &bild], 4 * 60, false).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

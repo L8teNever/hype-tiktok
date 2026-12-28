@@ -5,6 +5,7 @@
 //   node tiktok-web.mjs login  <cookie-datei> <profil-ordner> <screenshot.png>
 //   node tiktok-web.mjs upload <auftrag.json> <profil-ordner> <screenshot.png>
 //      auftrag.json: {"video": "...mp4", "caption": "Text", "tags": ["twitch"], "privat": true}
+//   node tiktok-web.mjs stats  <profil-ordner> <screenshot.png>   (nur lesen: Aufrufe je Video)
 //
 // Ausgabe: genau eine JSON-Zeile auf stdout ({"ok": true, ...} oder {"ok": false, "code": "...", "fehler": "..."}).
 // TT_HEADLESS=1 → ohne Bildschirm (Tests); sonst sichtbares Fenster, im Container unter xvfb-run.
@@ -558,6 +559,122 @@ async function upload(jobFile, profile, shot) {
   }
 }
 
+// ---------- Statistik (nur lesen) ----------
+
+// Zahl aus allem, was TikTok liefert (Zahl, "1234", "1.2K")
+function zahl(v) {
+  if (typeof v === "number" && isFinite(v)) return Math.max(0, Math.floor(v));
+  const m = String(v ?? "").replace(/\s/g, "").match(/^([\d.,]+)([KMB]?)$/i);
+  if (!m) return 0;
+  const f = { "": 1, K: 1e3, M: 1e6, B: 1e9 }[m[2].toUpperCase()];
+  const n = f === 1 ? Number(m[1].replace(/[.,]/g, "")) : Number(m[1].replace(",", "."));
+  return isFinite(n) ? Math.floor(n * f) : 0;
+}
+
+const erstes = (o, namen) => {
+  for (const n of namen) if (o && o[n] != null && typeof o[n] !== "object") return o[n];
+  return undefined;
+};
+
+// Hinweis-Felder am Video (gesperrt, in Prüfung, Verstoß …): nur der Feldname, nie fremder Text
+function hinweisAus(o) {
+  const treffer = [];
+  for (const [k, v] of Object.entries(o || {})) {
+    if (!/take_?down|violat|review|removed|restrict|warn|punish|banned/i.test(k)) continue;
+    const an = v === true || (typeof v === "number" && v !== 0) || (typeof v === "string" && v && v !== "0" && v !== "false");
+    if (an) treffer.push(k.replace(/[^A-Za-z_]/g, "").slice(0, 30));
+  }
+  return treffer.slice(0, 3).join(", ");
+}
+
+// Video-Einträge in einer beliebigen JSON-Antwort finden (Aufbau der Studio-Antworten ist nicht dokumentiert)
+function videosAus(json, gefunden, tiefe = 0) {
+  if (!json || typeof json !== "object" || tiefe > 8) return;
+  if (Array.isArray(json)) {
+    for (const x of json.slice(0, 200)) videosAus(x, gefunden, tiefe + 1);
+    return;
+  }
+  const id = String(erstes(json, ["item_id", "aweme_id", "video_id", "id"]) ?? "");
+  const st = json.stats || json.statistics || json.statsV2 || json;
+  const views = erstes(st, ["playCount", "play_count", "vv", "view_count", "views", "video_views"]);
+  if (/^\d{15,22}$/.test(id) && views != null) {
+    gefunden.set(id, {
+      id,
+      text: String(erstes(json, ["desc", "title", "caption", "text"]) ?? "").slice(0, 200),
+      at: zahl(erstes(json, ["createTime", "create_time", "post_time", "publish_time"])),
+      views: zahl(views),
+      likes: zahl(erstes(st, ["diggCount", "digg_count", "like_count", "likes"])),
+      kommentare: zahl(erstes(st, ["commentCount", "comment_count", "comments"])),
+      hinweis: hinweisAus(json),
+    });
+    return;
+  }
+  for (const v of Object.values(json)) if (v && typeof v === "object") videosAus(v, gefunden, tiefe + 1);
+}
+
+// Rückfall: Zeilen der Beitragsliste aus der Seite lesen (erste Zahl der Zeile = Aufrufe)
+async function videosAusSeite(page, gefunden) {
+  const zeilen = await page
+    .evaluate(() =>
+      [...document.querySelectorAll("a[href*='/video/']")].slice(0, 100).map((a) => {
+        const z = a.closest("tr, [role='row'], li, [class*='row' i], [class*='item' i]") || a.parentElement;
+        return { href: a.getAttribute("href") || "", titel: (a.textContent || "").trim().slice(0, 200), text: (z?.innerText || "").slice(0, 600) };
+      })
+    )
+    .catch(() => []);
+  for (const z of zeilen) {
+    const id = (z.href.match(/\/video\/(\d{15,22})/) || [])[1];
+    if (!id || gefunden.has(id)) continue;
+    const rest = z.text.replace(z.titel, " ");
+    const n = [...rest.matchAll(/(?:^|\s)(\d[\d.,]*[KMB]?)(?=\s|$)/gi)].map((m) => zahl(m[1]));
+    if (!n.length) continue;
+    gefunden.set(id, { id, text: z.titel, at: 0, views: n[0], likes: n[1] || 0, kommentare: n[2] || 0, hinweis: "" });
+  }
+}
+
+async function stats(profile, shot) {
+  const ctx = await openProfile(profile);
+  const page = ctx.pages()[0] || (await ctx.newPage());
+  const gefunden = new Map();
+  page.on("response", async (r) => {
+    try {
+      if (!/list|post|item|content/i.test(new URL(r.url()).pathname)) return;
+      if (!/json/i.test(r.headers()["content-type"] || "")) return;
+      videosAus(await r.json(), gefunden);
+    } catch {
+      /* keine JSON-Antwort */
+    }
+  });
+  const warte = async (ms) => {
+    const end = Date.now() + ms;
+    while (Date.now() < end && !gefunden.size) await sleep(500);
+    if (gefunden.size) await sleep(2500);
+  };
+  try {
+    await page.goto(`${BASE}/tiktokstudio/content?lang=en`, { waitUntil: "domcontentloaded", timeout: 60000 });
+    await sleep(4000);
+    if (/\/login/.test(page.url())) throw new Fehler("nicht_angemeldet", "Nicht (mehr) bei TikTok angemeldet.");
+    if (await captcha(page)) throw new Fehler("captcha", "TikTok zeigt ein Captcha (Bot-Prüfung).");
+    await warte(15000);
+    if (!gefunden.size) await videosAusSeite(page, gefunden);
+    const user = await username(ctx);
+    // Rückfall: eigenes Profil (lädt die Beitragsliste samt Zahlen)
+    if (!gefunden.size && /^[\w.]{2,30}$/.test(user)) {
+      await page.goto(`${BASE}/@${user}?lang=en`, { waitUntil: "domcontentloaded", timeout: 60000 }).catch(() => {});
+      if (await captcha(page)) throw new Fehler("captcha", "TikTok zeigt ein Captcha (Bot-Prüfung).");
+      await warte(15000);
+    }
+    await page.screenshot({ path: shot }).catch(() => {});
+    const videos = [...gefunden.values()].sort((a, b) => b.at - a.at || (b.id > a.id ? 1 : -1)).slice(0, 60);
+    return { ok: true, user, videos };
+  } catch (e) {
+    await page.screenshot({ path: shot }).catch(() => {});
+    throw e;
+  } finally {
+    await ctx.close().catch(() => {});
+  }
+}
+
 // ---------- Start ----------
 
 const [cmd, a, b, c] = process.argv.slice(2);
@@ -565,7 +682,8 @@ try {
   let res;
   if (cmd === "login" && a && b && c) res = await login(a, b, c);
   else if (cmd === "upload" && a && b && c) res = await upload(a, b, c);
-  else throw new Fehler("aufruf", "Aufruf: login <cookie-datei> <profil> <shot> | upload <auftrag.json> <profil> <shot>");
+  else if (cmd === "stats" && a && b) res = await stats(a, b);
+  else throw new Fehler("aufruf", "Aufruf: login <cookie-datei> <profil> <shot> | upload <auftrag.json> <profil> <shot> | stats <profil> <shot>");
   out(res);
   process.exit(0);
 } catch (e) {

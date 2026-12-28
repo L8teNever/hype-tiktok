@@ -16,6 +16,7 @@ mod config;
 mod cover;
 mod duo;
 mod sprecher;
+mod statistik;
 mod streamer;
 mod login;
 mod pipeline;
@@ -93,6 +94,7 @@ async fn main() -> anyhow::Result<()> {
     tokio::spawn(tiktok::run_worker(app.clone()));
     tokio::spawn(youtube_web::run_worker(app.clone()));
     tokio::spawn(streamer::run_worker(app.clone()));
+    tokio::spawn(statistik::run_worker(app.clone()));
     tokio::spawn(vpn::boot(app.clone()));
 
     let api = Router::new()
@@ -129,6 +131,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/vpn", get(vpn::status).put(vpn::put).delete(vpn::remove))
         .route("/vpn/check", post(vpn::check))
         .route("/nvidia", get(nvidia::status).post(nvidia::setzen).delete(nvidia::entfernen))
+        .route("/statistik", get(statistik::status).post(statistik::neu))
         .route("/streamer", get(streamer::status))
         .route("/streamer/{kanal}", post(streamer::neu))
         .route("/streamer/{kanal}/{nr}", delete(streamer::fakt_loeschen))

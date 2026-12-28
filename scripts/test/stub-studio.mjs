@@ -80,6 +80,19 @@ http.createServer((req, res) => {
     if (!angemeldet) { res.writeHead(302, { location: "/login?redirect=studio" }); return res.end(); }
     res.writeHead(200, { "content-type": "text/html; charset=utf-8" }); return res.end(page);
   }
+  // Beitragsliste (Statistik): Seite lädt die Zahlen per JSON nach
+  if (url.pathname === "/tiktokstudio/content") {
+    if (!angemeldet) { res.writeHead(302, { location: "/login?redirect=studio" }); return res.end(); }
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    return res.end(`<html><body><h1>Posts</h1><script>fetch('/api/creator/item_list/')</script></body></html>`);
+  }
+  if (url.pathname === "/api/creator/item_list/") {
+    res.writeHead(200, { "content-type": "application/json" });
+    return res.end(JSON.stringify({ itemList: [
+      { id: "7450000000000000001", desc: "Er fällt einfach um <b>x</b>", createTime: 1798400000, stats: { playCount: 12345, diggCount: 678, commentCount: 9 }, takeDown: 0, isReviewing: false },
+      { id: "7450000000000000002", desc: "Gesperrtes Video", createTime: 1798300000, stats: { playCount: "1.2K", diggCount: 3, commentCount: 0 }, takeDown: 1 },
+    ] }));
+  }
   if (url.pathname === "/record") {
     let b = ""; req.on("data", (d) => (b += d)); req.on("end", () => { log.push(JSON.parse(b)); res.end("ok"); }); return;
   }

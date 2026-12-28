@@ -86,6 +86,15 @@
 
       <div id="tab-posted" class="tab hidden">
         <p class="muted intro">Alles, was in den letzten 7 Tagen gepostet wurde – mit dem Hinweis, ob es auf TikTok, auf YouTube oder auf beiden ist.</p>
+        <div class="card" id="stat-card">
+          <h3 class="sec"><span class="ic"><svg class="ms" aria-hidden="true"><use href="#i-visibility"/></svg></span>Aufrufe</h3>
+          <div id="stat-zahlen" class="stat-zahlen"></div>
+          <div id="stat-warn"></div>
+          <p id="stat-info" class="muted small"></p>
+          <button id="stat-neu" class="ghost small"><svg class="ms" aria-hidden="true"><use href="#i-refresh"/></svg>Jetzt neu lesen</button>
+          <details id="stat-tt" class="stat-liste hidden"><summary>TikTok – Aufrufe je Video</summary><div class="list"></div></details>
+          <details id="stat-yt" class="stat-liste hidden"><summary>YouTube – Aufrufe je Short</summary><div class="list"></div></details>
+        </div>
         <div id="posted" class="list"></div>
         <p id="posted-empty" class="empty hidden"><span class="empty-icon"><svg class="ms" aria-hidden="true"><use href="#i-inbox"/></svg></span>Noch nichts gepostet.</p>
       </div>

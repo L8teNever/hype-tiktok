@@ -5,6 +5,7 @@
 //   node youtube-web.mjs login  <cookie-datei> <profil-ordner> <screenshot.png>
 //   node youtube-web.mjs upload <auftrag.json> <profil-ordner> <screenshot.png>
 //      auftrag.json: {"video": "...mp4", "titel": "Text", "text": "Beschreibung", "privat": true}
+//   node youtube-web.mjs stats  <profil-ordner> <screenshot.png>   (nur lesen: Aufrufe und Einschränkungen je Short)
 //
 // Ausgabe: genau eine JSON-Zeile auf stdout ({"ok": true, ...} oder {"ok": false, "code": "...", "fehler": "..."}).
 // YT_HEADLESS=1 → ohne Bildschirm (Tests); sonst sichtbares Fenster, im Container unter xvfb-run.
@@ -430,6 +431,76 @@ async function upload(jobFile, profile, shot) {
   }
 }
 
+// ---------- Statistik (nur lesen) ----------
+
+function zahl(v) {
+  const m = String(v ?? "").replace(/\s/g, "").match(/^([\d.,]+)([KMB]?)/i);
+  if (!m) return 0;
+  const f = { "": 1, K: 1e3, M: 1e6, B: 1e9 }[m[2].toUpperCase()];
+  const n = f === 1 ? Number(m[1].replace(/[.,]/g, "")) : Number(m[1].replace(",", "."));
+  return isFinite(n) ? Math.floor(n * f) : 0;
+}
+
+// Zeilen der Inhalts-Liste im Studio (Reiter Shorts)
+async function zeilen(page) {
+  return page
+    .evaluate(() =>
+      [...document.querySelectorAll("ytcp-video-row")].slice(0, 60).map((r) => {
+        const t = (sel) => (r.querySelector(sel)?.textContent || "").replace(/\s+/g, " ").trim().slice(0, 200);
+        const a = r.querySelector("a#video-title, a[href*='/video/']");
+        return {
+          href: a?.getAttribute("href") || "",
+          titel: (a?.textContent || "").replace(/\s+/g, " ").trim().slice(0, 200),
+          views: t(".tablecell-views"),
+          kommentare: t(".tablecell-comments"),
+          sicht: t(".tablecell-visibility"),
+          hinweis: t(".tablecell-restrictions"),
+        };
+      })
+    )
+    .catch(() => []);
+}
+
+async function stats(profile, shot) {
+  const ctx = await openProfile(profile);
+  const page = ctx.pages()[0] || (await ctx.newPage());
+  try {
+    await page.goto(TEST ? `${BASE}/videos` : `${ECHT}/`, { waitUntil: "domcontentloaded", timeout: 60000 });
+    await sleep(5000);
+    if (abgemeldet(page)) throw new Fehler("nicht_angemeldet", "Nicht (mehr) bei YouTube angemeldet.");
+    const id = await kanal(page);
+    // Hinweis-Karte auf der Übersicht (Verwarnungen des Kanals), falls YouTube eine zeigt
+    const konto = await page
+      .evaluate(() => {
+        const e = document.querySelector("ytcd-channel-violations-item, ytcd-channel-violations, [id*='violation' i], [class*='violation' i]");
+        return (e?.textContent || "").replace(/\s+/g, " ").trim().slice(0, 200);
+      })
+      .catch(() => "");
+    if (!TEST) {
+      if (!id) throw new Fehler("seite", "YouTube Studio zeigt keinen Kanal.");
+      await page.goto(`${ECHT}/channel/${id}/videos/short`, { waitUntil: "domcontentloaded", timeout: 60000 });
+      if (abgemeldet(page)) throw new Fehler("nicht_angemeldet", "Nicht (mehr) bei YouTube angemeldet.");
+    }
+    await waitFirst(page, ["ytcp-video-row"], 25000);
+    await sleep(2000);
+    const videos = [];
+    for (const z of await zeilen(page)) {
+      const vid = (z.href.match(/\/video\/([\w-]{6,20})/) || [])[1];
+      if (!vid) continue;
+      // „None“/„Keine“ = keine Einschränkung
+      const h = /^(none|keine|–|-)?$/i.test(z.hinweis) ? "" : z.hinweis;
+      videos.push({ id: vid, text: z.titel, views: zahl(z.views), kommentare: zahl(z.kommentare), sicht: z.sicht, hinweis: h });
+    }
+    await page.screenshot({ path: shot }).catch(() => {});
+    return { ok: true, user: id, videos, konto };
+  } catch (e) {
+    await page.screenshot({ path: shot }).catch(() => {});
+    throw e;
+  } finally {
+    await ctx.close().catch(() => {});
+  }
+}
+
 // ---------- Start ----------
 
 const [cmd, a, b, c] = process.argv.slice(2);
@@ -437,7 +508,8 @@ try {
   let res;
   if (cmd === "login" && a && b && c) res = await login(a, b, c);
   else if (cmd === "upload" && a && b && c) res = await upload(a, b, c);
-  else throw new Fehler("aufruf", "Aufruf: login <cookie-datei> <profil> <shot> | upload <auftrag.json> <profil> <shot>");
+  else if (cmd === "stats" && a && b) res = await stats(a, b);
+  else throw new Fehler("aufruf", "Aufruf: login <cookie-datei> <profil> <shot> | upload <auftrag.json> <profil> <shot> | stats <profil> <shot>");
   out(res);
   process.exit(0);
 } catch (e) {
