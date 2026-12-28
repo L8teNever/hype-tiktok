@@ -52,9 +52,9 @@
   Wie `schnitt`: Modellwert wird in `parse_verdict` entfernt, nur `bild::parse` setzt ihn (Prozent → 0..1, geklemmt, Unsinn → „ganz“).
   Ein Filter (`bild::filter`, nur aus Zahlen gebaut) für Upload und Vorschau.
   Kein Kanal-Hinweis mehr im Video (`twitch.tv/<Kanal>` steht in der Beschreibung, Wunsch des Nutzers; `filter` baut kein `drawtext` mehr,
-  auch bei der zweiten Sicht). Bei ganz/zoom/Ausschnitt rückt das Bild per `fg_y` nach oben, bis es über der Untertitel-Zeile (`TEXT_Y` 1344)
-  endet (nie über `OBEN_MIN`; zu hohe Bilder liegen mittig). Untertitel stehen dort, wo früher der Kanal stand: Unterkante `UT_UNTEN` (1400,
-  `force_style=MarginV`), Marker-Streifen ab `MARKER_Y` 960.
+  auch bei der zweiten Sicht). Bei ganz/zoom/Ausschnitt rückt das Bild per `fg_y` nach oben, bis es über der Untertitel-Zeile (`TEXT_Y` 1424)
+  endet (nie über `OBEN_MIN`; zu hohe Bilder liegen mittig). Untertitel stehen dort, wo früher der Kanal stand: Unterkante `UT_UNTEN` (1480,
+  `force_style=MarginV`), Marker-Streifen ab `MARKER_Y` 1040.
   Vorschau `GET /api/hits/{id}/preview`: Standbild der Clip-Mitte (`work/vorschau/<id>.src.jpg`, sonst Twitch-Vorschaubild) → JPEG.
   Ganzes Video: `POST /api/hits/{id}/preview/video` startet `tiktok::fetch_and_render` (gleicher Weg wie der Upload, inkl. Schnitt)
   im Hintergrund (eins gleichzeitig, Status per GET), Ergebnis `work/vorschau/<id>.mp4` (max. 4, älteste weg), `GET .../preview.mp4` mit Range

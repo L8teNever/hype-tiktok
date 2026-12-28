@@ -20,13 +20,13 @@ pub const FONT: &str = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf";
 pub const ZOOM_MAX: f64 = 3.5;
 /// Oberkante der Untertitel-Zeile unter dem Bild (70 % der Höhe; hier stand früher „twitch.tv/<Kanal>“ – der Kanal steht
 /// ohnehin in der Beschreibung, darum kein Text mehr im Video, Wunsch des Nutzers). Darunter verdeckt TikTok mit Konto/Beschreibung.
-const TEXT_Y: i64 = 1344;
+const TEXT_Y: i64 = 1424;
 /// Abstand zwischen Bild-Unterkante und Untertitel-Zeile
 const TEXT_ABSTAND: i64 = 24;
 /// Unterkante unserer Untertitel: eine Zeile ab TEXT_Y, bei jedem Layout gleich (mehr Zeilen wachsen nach oben ins Bild)
 const UT_UNTEN: i64 = TEXT_Y + 56;
 /// Oberkante des Marker-Untertitel-Streifens (520 px hoch, Schrift liegt in dessen Mitte) – Schrift endet etwa auf UT_UNTEN
-pub const MARKER_Y: i64 = 960;
+pub const MARKER_Y: i64 = 1040;
 /// Bild (ganz/zoom/Ausschnitt) rückt nach oben, bis der Textblock darunter passt – aber nicht über diese Linie
 /// (oben blendet TikTok „Folge ich | Für dich“ ein). Passt es so nicht, liegt der Text unten im Bild.
 const OBEN_MIN: i64 = 160;
@@ -902,7 +902,7 @@ mod tests {
         assert_eq!(y(972, unten) + 972, unten);
         assert!(y(972, unten) >= OBEN_MIN);
         // zu hoch: nicht über OBEN_MIN hinaus; füllt es den Rahmen, bleibt es bei 0
-        assert_eq!(y(1200, unten), OBEN_MIN);
+        assert_eq!(y(1300, unten), OBEN_MIN);
         assert_eq!(y(1920, unten), 0);
     }
 }
