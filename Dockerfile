@@ -25,8 +25,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends build-essential
 FROM node:22-bookworm-slim
 ARG CLAUDE_CODE_VERSION=latest
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates tini curl ffmpeg python3 python3-pip fonts-dejavu-core libcairo2 \
- && pip3 install --no-cache-dir --break-system-packages nvidia-riva-client==2.29.0 pillow cairocffi \
+ && apt-get install -y --no-install-recommends ca-certificates tini curl ffmpeg python3 python3-pip fonts-dejavu-core libcairo2 bzip2 \
+ && pip3 install --no-cache-dir --break-system-packages nvidia-riva-client==2.29.0 pillow cairocffi sherpa-onnx==2.0.4 numpy \
+ && mkdir -p /opt/hype/sprecher && cd /opt/hype/sprecher \
+ && curl -fsSL -o seg.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2 \
+ && curl -fsSL -o stimme.onnx https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx \
+ && echo "24615ee884c897d9d2ba09bb4d30da6bb1b15e685065962db5b02e76e4996488  seg.tar.bz2" | sha256sum -c - \
+ && echo "f1ee61be04000b50392a63442e5dd9feaea7e81dddd494d3647cf1c3d88a1498  stimme.onnx" | sha256sum -c - \
+ && tar xjf seg.tar.bz2 sherpa-onnx-pyannote-segmentation-3-0/model.onnx \
+ && mv sherpa-onnx-pyannote-segmentation-3-0/model.onnx segmentierung.onnx && rm -rf seg.tar.bz2 sherpa-onnx-pyannote-segmentation-3-0 && cd / \
  && npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} \
  && curl -fsSL -o /usr/local/bin/yt-dlp https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp \
  && chmod 755 /usr/local/bin/yt-dlp \
@@ -49,6 +56,7 @@ COPY scripts/youtube-web.mjs /opt/tiktok-web/youtube-web.mjs
 COPY assets/outro.mp4 /opt/hype/outro.mp4
 COPY assets/intro-spoiler.mp4 /opt/hype/intro-spoiler.mp4
 COPY scripts/nvidia-asr.py /opt/hype/nvidia-asr.py
+COPY scripts/sprecher.py /opt/hype/sprecher.py
 COPY scripts/marker /opt/hype/marker
 WORKDIR /
 

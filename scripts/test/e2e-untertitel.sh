@@ -9,10 +9,13 @@
 #   gut → piept auch ohne Helfer, ohne_zeiten/limit → Rückfall PC-Helfer (mit HELFER=1). Schlüssel darf nirgends auftauchen.
 # MARKER=1: gemalte Marker-Untertitel (scripts/marker, braucht pip pillow cairocffi + libcairo2) statt ASS; ohne = klassisch.
 # GROQ=gut|ohne_zeiten|limit: dasselbe über den Groq-Nachbau (scripts/test/stub-groq.py); mit Groq-Schlüssel wird NVIDIA nie gefragt, Rückfall ist nur der PC-Helfer.
+# SPRECHER=1: zwei Sprecher (Nachbau) → Untertitel in zwei Farben, Log „2 Sprecher erkannt“ (Bilder /tmp/e2e-sprecher-*.jpg).
 # Voraussetzung: cargo build, node + playwright in /opt/tiktok-web, ffmpeg, python3.
 set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 T=$(mktemp -d)
+# SPRECHER=1: Nachbau der Sprecher-Erkennung – ab 1,55 s redet jemand anderes (länger, also der Hauptsprecher) → „Das fuck“ in der zweiten Farbe
+printf '%s\n' 'echo "[{\"von\":0.0,\"bis\":1.55,\"sprecher\":0},{\"von\":1.55,\"bis\":4.0,\"sprecher\":1}]"' > "$T/sprecher.sh"
 mkdir -p "$T/data"
 # WECHSEL=1: 6,5–10 s ist alles außer der Facecam schwarz (automatischer Ausschnitt + Wechsel in einem Graphen)
 SCHWARZ=$([ "${WECHSEL:-0}" = 1 ] && echo "-vf drawbox=x=422:y=0:w=1498:h=1080:color=black:t=fill:enable='between(t,6.5,10)',drawbox=x=0:y=324:w=422:h=756:color=black:t=fill:enable='between(t,6.5,10)'")
@@ -89,6 +92,7 @@ node "$ROOT/scripts/test/stub-studio.mjs" >/dev/null & SP=$!
 export APP_PASSWORD= DATA_DIR="$T/data" PORT=18081 YTDLP_BIN="$T/ytdlp" CLAUDE_BIN="$T/claude" STAGE2_MODEL=sonnet STAGE1_MODEL=haiku \
   TWITCH_CLIENT_ID=x TWITCH_CLIENT_SECRET=y TWITCH_API_URL=http://127.0.0.1:9922 TWITCH_AUTH_URL=http://127.0.0.1:9922/token \
   GROQ_API_URL=http://127.0.0.1:9933 \
+  SPRECHER_CMD="$([ "${SPRECHER:-0}" = 1 ] && echo "sh $T/sprecher.sh")" \
   COVER_CMD="$([ "${MARKER:-0}" = 1 ] && echo "python3 -I $ROOT/scripts/marker/marker_stil.py")" \
   MARKER_CMD="$([ "${MARKER:-0}" = 1 ] && echo "python3 -I $ROOT/scripts/marker/clip_untertitel.py")" \
   NVIDIA_ASR_CMD="env NVIDIA_ASR_SERVER=127.0.0.1:50077 NVIDIA_ASR_SSL=0 python3 $ROOT/scripts/nvidia-asr.py" \
@@ -165,6 +169,10 @@ if [ "${SPOILER:-0}" = 1 ]; then
   ffmpeg -loglevel error -y -ss 1.5 -i "$GANZ" -c:v libx264 -c:a aac "$T/ohne-warnung.mp4"; V="$T/ohne-warnung.mp4"
 fi
 ffmpeg -loglevel error -y -ss 1.2 -i "$V" -frames:v 1 /tmp/e2e-ut-$UT.jpg
+if [ "${SPRECHER:-0}" = 1 ]; then
+  for z in 1.2 1.9; do ffmpeg -loglevel error -y -ss $z -i "$V" -frames:v 1 /tmp/e2e-sprecher-$z.jpg; done
+  grep -q "2 Sprecher erkannt" "$T/server.log" || { echo "Sprecher nicht erkannt"; fail=1; }
+fi
 if [ "${MARKER:-0}" = 1 ]; then
   grep -q "Marker-Untertitel" "$T/server.log" && { echo "Marker-Untertitel gescheitert"; grep "Marker-Untertitel" "$T/server.log"; fail=1; }
 fi

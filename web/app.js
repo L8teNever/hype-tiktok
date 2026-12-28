@@ -490,6 +490,7 @@ function renderTikTok() {
   $("s-tt-outro").checked = s.outro !== false;
   $("s-tt-spoiler").checked = s.spoiler_intro !== false;
   $("s-tt-cover").checked = s.cover_im_video !== false;
+  $("s-tt-sprecher").checked = s.sprecher_farben !== false;
   $("s-tt-duo").checked = s.zweite_sicht !== false;
   $("s-tt-zensur").checked = s.zensieren !== false;
   $("s-tt-hw").checked = s.helfer_whisper === true;
@@ -939,6 +940,7 @@ $("settings").oninput = () => { state.settingsDirty = true; };
         outro: $("s-tt-outro").checked,
         spoiler_intro: $("s-tt-spoiler").checked,
         cover_im_video: $("s-tt-cover").checked,
+        sprecher_farben: $("s-tt-sprecher").checked,
         zweite_sicht: $("s-tt-duo").checked,
         hook: $("s-tt-hook").checked,
         zensieren: $("s-tt-zensur").checked,

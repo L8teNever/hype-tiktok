@@ -126,6 +126,9 @@ pub struct Settings {
     /// Thumbnail (`bild.cover`) als allererstes Bild ins Video (`tiktok::COVER_S`), damit die Plattformen es als Cover nehmen
     #[serde(default = "default_true")]
     pub cover_im_video: bool,
+    /// reden mehrere Leute, bekommt jeder Sprecher eine eigene Untertitel-Farbe (`sprecher.rs`)
+    #[serde(default = "default_true")]
+    pub sprecher_farben: bool,
     /// streamt der Kanal mit einem anderen Streamer zusammen: dessen Sicht auf denselben Moment darunterlegen
     #[serde(default = "default_true")]
     pub zweite_sicht: bool,
@@ -459,6 +462,7 @@ impl PipelineState {
                 outro: true,
                 spoiler_intro: true,
                 cover_im_video: true,
+                sprecher_farben: true,
                 zweite_sicht: true,
                 streamer_wissen: true,
                 hook: true,
@@ -1295,6 +1299,7 @@ pub struct SettingsBody {
     outro: Option<bool>,
     spoiler_intro: Option<bool>,
     cover_im_video: Option<bool>,
+    sprecher_farben: Option<bool>,
     zweite_sicht: Option<bool>,
     streamer_wissen: Option<bool>,
     hook: Option<bool>,
@@ -1355,6 +1360,9 @@ pub async fn put_settings(State(app): State<App>, Json(body): Json<SettingsBody>
         }
         if let Some(o) = body.cover_im_video {
             s.cover_im_video = o;
+        }
+        if let Some(o) = body.sprecher_farben {
+            s.sprecher_farben = o;
         }
         if let Some(z) = body.streamer_wissen {
             s.streamer_wissen = z;

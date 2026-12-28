@@ -54,9 +54,9 @@
   Wie `schnitt`: Modellwert wird in `parse_verdict` entfernt, nur `bild::parse` setzt ihn (Prozent → 0..1, geklemmt, Unsinn → „ganz“).
   Ein Filter (`bild::filter`, nur aus Zahlen gebaut) für Upload und Vorschau.
   Kein Kanal-Hinweis mehr im Video (`twitch.tv/<Kanal>` steht in der Beschreibung, Wunsch des Nutzers; `filter` baut kein `drawtext` mehr,
-  auch bei der zweiten Sicht). Bei ganz/zoom/Ausschnitt rückt das Bild per `fg_y` nach oben, bis es über der Untertitel-Zeile (`TEXT_Y` 1424)
-  endet (nie über `OBEN_MIN`; zu hohe Bilder liegen mittig). Untertitel stehen dort, wo früher der Kanal stand: Unterkante `UT_UNTEN` (1480,
-  `force_style=MarginV`), Marker-Streifen ab `MARKER_Y` 1080.
+  auch bei der zweiten Sicht). Bei ganz/zoom/Ausschnitt rückt das Bild per `fg_y` nach oben, bis es über der Untertitel-Zeile (`TEXT_Y` 1484)
+  endet (nie über `OBEN_MIN`; zu hohe Bilder liegen mittig). Untertitel stehen dort, wo früher der Kanal stand: Unterkante `UT_UNTEN` (1540,
+  `force_style=MarginV`), Marker-Streifen ab `MARKER_Y` 1216 (Schrift endet dann auf `UT_UNTEN`; ändert sich die Schriftgröße, neu ausmessen).
   Vorschau `GET /api/hits/{id}/preview`: Standbild der Clip-Mitte (`work/vorschau/<id>.src.jpg`, sonst Twitch-Vorschaubild) → JPEG.
   Ganzes Video: `POST /api/hits/{id}/preview/video` startet `tiktok::fetch_and_render` (gleicher Weg wie der Upload, inkl. Schnitt)
   im Hintergrund (eins gleichzeitig, Status per GET), Ergebnis `work/vorschau/<id>.mp4` (max. 4, älteste weg), `GET .../preview.mp4` mit Range
@@ -82,7 +82,7 @@
   Aussehen (Einstellung `untertitel_stil`: `marker_rot` Standard / `marker_tuerkis` / `klassisch` = ASS wie oben): Marker = gemalte Schrift aus
   dem Paket des Nutzers (`scripts/marker/clip_untertitel.py` + `marker_stil.py`, im Image `/opt/hype/marker`, Aufruf `MARKER_CMD`, braucht pip
   `pillow`/`cairocffi` + `libcairo2`; Stil nie mit Schrift/ASS/drawtext nachbauen). Unser Zusatz im Skript: `--bild BxH --dauer --band` → nur der
-  durchsichtige Streifen 1080×520 als `.mov` (qtrle). Schriftgröße per `--groesse` (`MARKER_GROESSE` 80, klassisch ASS 60 – kleiner auf Wunsch des Nutzers). `untertitel::marker` schreibt `Ton.woerter` als `worte.json` (gesäubert, zensiert: „F#%&“, die
+  durchsichtige Streifen 1080×520 als `.mov` (qtrle). Schriftgröße per `--groesse` (`MARKER_GROESSE` 68, klassisch ASS 52 – kleiner auf Wunsch des Nutzers). `untertitel::marker` schreibt `Ton.woerter` als `worte.json` (gesäubert, zensiert: „F#%&“, die
   Schrift kennt kein `*`), ein Lauf gleichzeitig (~1 s je Wort); `tiktok::Render.marker` legt den Streifen als LETZTEN Eingang per `overlay` ab
   `bild::MARKER_Y` über den Hauptteil (vor Warnung/Outro), ASS enthält dann nur noch den Hook. Fehler/kein Skript → klassische ASS-Untertitel.
   PC-Helfer kennt `ut.mov` erst ab der neuen exe (alte lehnt ab → Server rendert). Test: `MARKER=1 GROQ=gut scripts/test/e2e-untertitel.sh`.
@@ -90,13 +90,22 @@
 - Thumbnail (`cover.rs`): Sonnet setzt `bild.cover{text, zeit_s, x, laune}` → `bild::cover_lesen` (Text über `cover_text` ≤ `COVER_MAX`, `laune` nur aus
   `LAUNEN`, sonst „schock“; ohne brauchbaren Text kein Cover; Opus-Vorschlag und zweite Sicht behalten es). Gemalt wird NUR mit dem Cover-Maler aus
   dem Paket des Nutzers (`scripts/marker/marker_stil.py`, Aufruf `COVER_CMD`, leer = keins; jeder Wert als `--name=wert`, Kanalname nur a–z/0–9/_,
-  Figur rot/türkis wie `untertitel_stil`). `cover::aus_video` läuft nach dem Rendern (`fetch_and_render`, `endkontrolle`): Standbild der Quelle bei
+  Figur rot/türkis wie `untertitel_stil`). `cover::aus_video` läuft vor dem Rendern (`fetch_and_render`, `endkontrolle`): Standbild der Quelle bei
   `zeit_s` (wandert in `wechsel_verschieben` mit; `Bild::nur_start` bzw. Zeit außerhalb → Mitte) → `work/vorschau/<id>.cover.jpg` (bleibt 7 Tage).
   `GET /api/hits/{id}/cover` liefert es bzw. malt es aus dem Standbild der Clip-Mitte; die Vorschau zeigt es klein (`pv-cover`). Als Cover wird es nicht hochgeladen,
   sondern steht (Einstellung `cover_im_video`, Standard an) die ersten `tiktok::COVER_S` (0,1 s) als allererstes Bild im Video: `Render.cover` =
   allerletzter Eingang, `overlay=enable='lt(t,…)'` über das fertige Bild (auch über die Spoiler-Warnung; Ton/Zeiten unverändert). Dafür malt
   `aus_video` VOR dem Rendern und gibt nur eine frisch gemalte Datei zurück. PC-Helfer: `cover.jpg` kennt erst die neue exe (alte lehnt ab →
   Server rendert). Endkontrolle: Tafel beginnt hinter dem Thumbnail. Ob TikTok/YouTube das erste Bild wirklich als Cover nehmen, ist ungeprüft. Fehler → kein Thumbnail, nie Abbruch. Test: `MARKER=1 GROQ=gut scripts/test/e2e-untertitel.sh` (`/tmp/e2e-cover.jpg`).
+- Sprecher-Farben (`sprecher.rs`, Einstellung `sprecher_farben`, Standard an): nach dem Whisper-Lauf läuft `scripts/sprecher.py` (im Image
+  `/opt/hype/sprecher.py`, Aufruf `SPRECHER_CMD`, leer = aus; pip `sherpa-onnx`, Modelle `segmentierung.onnx`/`stimme.onnx` in
+  `SPRECHER_MODELLE` = `/opt/hype/sprecher`, im Dockerfile mit SHA-256 von GitHub geladen) auf derselben WAV, auf der Server-CPU (ein Lauf
+  gleichzeitig, 180 s Grenze) → JSON `[{von, bis, sprecher}]` → `sprecher::lesen` (nur Zahlen) → `zuordnen` setzt `Wort.sprecher`: Rang nach
+  Redezeit (meiste = 0), wer < `MIN_REDE_S` redet zählt nicht, höchstens `MAX_SPRECHER` (3), einzelne Ausreißer-Wörter werden geglättet.
+  Sprecherwechsel beginnt eine neue Einblendung. Farben nur aus dem Code: klassisch gelb/türkis/rosa (`wort_farbe`), Marker kennt nur rot/türkis
+  (`worte.json` bekommt je Wort `farbe`, Sprecher 1 = die jeweils andere Farbe, Sprecher 2 wieder die Grundfarbe; unser Zusatz in
+  `clip_untertitel.py`). Jeder Fehler/kein Skript/nur ein Sprecher → einfarbig wie bisher. An echtem Stream-Ton (Spielsound, Musik) ungeprüft.
+  Test: `SPRECHER=1 [MARKER=1] GROQ=gut scripts/test/e2e-untertitel.sh` (Stub statt Modell, Bilder `/tmp/e2e-sprecher-*.jpg`).
 - NVIDIA-Untertitel (`nvidia.rs`, Einstellungen „NVIDIA-Untertitel“): gehostetes Whisper large-v3 auf build.nvidia.com (Riva gRPC
   `grpc.nvcf.nvidia.com:443`, `function-id` per `NVIDIA_ASR_FUNCTION`, Standard ungeprüft). `scripts/nvidia-asr.py` (pip `nvidia-riva-client`,
   Aufruf `NVIDIA_ASR_CMD`) schickt FLAC 16 kHz mono, schreibt SRT ein Wort je Block; Exit 2 = Limit → `PAUSE_S` (600 s) nur Helfer,

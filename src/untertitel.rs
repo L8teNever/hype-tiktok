@@ -10,7 +10,7 @@ use std::path::Path;
 /// höchstens so viele Wörter / Zeichen je Einblendung
 const WORTE_MAX: usize = 3;
 /// Schriftgröße der gemalten Untertitel (Skript-Standard 104 war dem Nutzer zu groß)
-const MARKER_GROESSE: &str = "80";
+const MARKER_GROESSE: &str = "68";
 const ZEICHEN_MAX: usize = 22;
 /// Einblendung höchstens so lange; Pause dazwischen → neue Einblendung
 const DAUER_MAX: f64 = 2.5;
@@ -27,6 +27,8 @@ pub struct Wort {
     pub von: f64,
     pub bis: f64,
     pub text: String,
+    /// wer spricht (0 = Hauptsprecher; nur `sprecher::zuordnen` setzt mehr) → Farbe des Untertitels
+    pub sprecher: u8,
 }
 
 /// „Satz“-Grenze für `ohne_erfundenes`, auch ohne Satzzeichen: Pause (s) bzw. Wortzahl
@@ -83,7 +85,7 @@ fn alle_woerter(srt: &str) -> Vec<Wort> {
         if text.is_empty() || !(von.is_finite() && bis.is_finite()) || bis < von {
             continue;
         }
-        alle.push(Wort { von, bis, text });
+        alle.push(Wort { von, bis, text, sprecher: 0 });
     }
     alle
 }
@@ -122,6 +124,8 @@ pub struct Einbl {
     pub von: f64,
     pub bis: f64,
     pub worte: Vec<(f64, String)>,
+    /// Sprecher dieser Einblendung (eine Einblendung = ein Sprecher)
+    pub sprecher: u8,
 }
 
 #[cfg(test)]
@@ -139,7 +143,7 @@ pub fn einblendungen(woerter: &[Wort]) -> Vec<Einbl> {
         if let (Some(a), Some(b)) = (akt.first(), akt.last()) {
             // ein „Wort“ kann aus mehreren bestehen (Whisper-Block): fürs Hervorheben zählt der Block als eins
             let worte = akt.iter().map(|w| (w.von, w.text.clone())).collect();
-            out.push(Einbl { von: a.von, bis: b.bis + NACHLAUF, worte });
+            out.push(Einbl { von: a.von, bis: b.bis + NACHLAUF, worte, sprecher: a.sprecher });
         }
         akt.clear();
     };
@@ -147,7 +151,7 @@ pub fn einblendungen(woerter: &[Wort]) -> Vec<Einbl> {
         if let (Some(a), Some(b)) = (akt.first(), akt.last()) {
             let laenge: usize = akt.iter().map(|x| x.text.chars().count() + 1).sum::<usize>() + w.text.chars().count();
             let satzende = b.text.ends_with(['.', '!', '?', ',']);
-            if akt.len() >= WORTE_MAX || laenge > ZEICHEN_MAX || w.von - b.bis > PAUSE_NEU || w.bis - a.von > DAUER_MAX || satzende {
+            if akt.len() >= WORTE_MAX || laenge > ZEICHEN_MAX || w.von - b.bis > PAUSE_NEU || w.bis - a.von > DAUER_MAX || satzende || w.sprecher != b.sprecher {
                 flush(&mut akt, &mut out);
             }
         }
@@ -176,6 +180,15 @@ pub const HOOK_S: f64 = 4.0;
 
 /// Farbe des gerade gesprochenen Worts (ASS: BGR) – Gelb wie bei TikTok-Untertiteln
 const WORT_FARBE: &str = "&H00F6FF&";
+/// … bei weiteren Sprechern Türkis bzw. Rosa (Index = Sprecher − 1; nur feste Werte)
+const SPRECHER_FARBEN: [&str; 2] = ["&HB8CC29&", "&HC878FF&"];
+
+fn wort_farbe(sprecher: u8) -> &'static str {
+    match sprecher {
+        0 => WORT_FARBE,
+        n => SPRECHER_FARBEN[(n as usize - 1) % SPRECHER_FARBEN.len()],
+    }
+}
 
 /// ASS-Datei (1080×1920): Untertitel fett, weiß mit schwarzem Rand, mittig über dem Titelblock; das gerade gesprochene
 /// Wort ist gelb (je Wort eine Zeile mit denselben Wörtern, nur die Farbe wandert – der Text springt dabei nicht). Hook (schon per
@@ -184,7 +197,7 @@ pub fn ass(einbl: &[Einbl], hook: &str, geteilt: bool) -> String {
     let mut s = format!(
         "[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\nWrapStyle: 0\nScaledBorderAndShadow: yes\n\n\
 [V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
-Style: U,DejaVu Sans,60,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,6,2,2,60,60,{},1\n\
+Style: U,DejaVu Sans,52,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,6,2,2,60,60,{},1\n\
 Style: H,DejaVu Sans,66,&H00000000,&H00000000,&H00FFFFFF,&H00FFFFFF,-1,0,0,0,100,100,0,0,3,14,0,5,90,90,0,1\n\n\
 [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
         1920 - UNTERKANTE
@@ -201,7 +214,7 @@ Style: H,DejaVu Sans,66,&H00000000,&H00000000,&H00FFFFFF,&H00FFFFFF,-1,0,0,0,100
                 .worte
                 .iter()
                 .enumerate()
-                .map(|(j, (_, w))| if j == i { format!("{{\\c{WORT_FARBE}}}{w}{{\\c&HFFFFFF&}}") } else { w.clone() })
+                .map(|(j, (_, w))| if j == i { format!("{{\\c{}}}{w}{{\\c&HFFFFFF&}}", wort_farbe(e.sprecher)) } else { w.clone() })
                 .collect();
             s.push_str(&format!("Dialogue: 0,{},{},U,,0,0,0,,{}\n", ass_zeit(von), ass_zeit(bis), text.join(" ")));
         }
@@ -334,13 +347,20 @@ async fn versuch(app: &App, src: &Path, out: &Path, mit_ut: bool, zensieren: boo
     let ok = (groq && crate::groq::transkribieren(app, &wav, &srt_pfad).await)
         || (nvidia && crate::nvidia::transkribieren(app, &wav, &srt_pfad).await)
         || (pc && crate::helfer::online(app) && crate::helfer::whisper(app, &wav, &["-ml", "1", "-sow", "-osrt"], &srt_pfad, true).await);
-    let _ = tokio::fs::remove_file(&wav).await;
     if !ok {
+        let _ = tokio::fs::remove_file(&wav).await;
         let _ = tokio::fs::remove_file(&srt_pfad).await;
         anyhow::bail!("weder Groq/NVIDIA noch PC-Helfer haben Untertitel geliefert");
     }
     let srt = tokio::fs::read_to_string(&srt_pfad).await;
     let _ = tokio::fs::remove_file(&srt_pfad).await;
+    let res = aus_srt(app, srt, &wav, mit_ut, zensieren).await;
+    let _ = tokio::fs::remove_file(&wav).await;
+    res
+}
+
+/// Wortliste → Piep-Zeiten, Transkript, Sprecher-Farben und Einblendungen (`wav` = derselbe Ton, liegt noch da)
+async fn aus_srt(app: &App, srt: std::io::Result<String>, wav: &Path, mit_ut: bool, zensieren: bool) -> anyhow::Result<Ton> {
     let alle = alle_woerter(&srt?);
     let mut ton = Ton::default();
     if zensieren {
@@ -363,6 +383,10 @@ async fn versuch(app: &App, src: &Path, out: &Path, mit_ut: bool, zensieren: boo
         for w in ws.iter_mut() {
             w.text = w.text.split(' ').map(|t| if schlimm(t) { ausixen(t) } else { t.to_string() }).collect::<Vec<_>>().join(" ");
         }
+    }
+    // wer spricht? (eigene kleine Modelle auf dem Server) – mehrere Sprecher bekommen verschiedene Farben
+    if app.state.lock().unwrap().settings.sprecher_farben {
+        crate::sprecher::einfaerben(app, wav, &mut ws).await;
     }
     let einbl = einblendungen(&ws);
     if einbl.is_empty() {
@@ -398,11 +422,15 @@ fn marker_wort(w: &str) -> String {
 }
 
 /// Wortliste für `clip_untertitel.py` (`[{word, start, end}]`); der Text ist schon gesäubert und geht nur als Datei hinein
-pub fn marker_json(woerter: &[Wort]) -> String {
+/// `farbe` (unser Zusatz im Skript, nur „rot“/„tuerkis“): das Paket kennt zwei Farben – Sprecher 0, 2 … die gewählte, 1, 3 … die andere
+pub fn marker_json(woerter: &[Wort], tuerkis: bool) -> String {
     let liste: Vec<serde_json::Value> = woerter
         .iter()
         .take(MARKER_WORTE_MAX)
-        .map(|w| serde_json::json!({"word": marker_wort(&w.text), "start": w.von, "end": w.bis.max(w.von + 0.06)}))
+        .map(|w| {
+            let farbe = if tuerkis != (w.sprecher % 2 == 1) { "tuerkis" } else { "rot" };
+            serde_json::json!({"word": marker_wort(&w.text), "start": w.von, "end": w.bis.max(w.von + 0.06), "farbe": farbe})
+        })
         .collect();
     serde_json::Value::Array(liste).to_string()
 }
@@ -418,7 +446,7 @@ pub async fn marker(app: &App, woerter: &[Wort], tuerkis: bool, mov: &Path) -> b
         return false;
     }
     let json = mov.with_extension("worte.json");
-    if let Err(e) = tokio::fs::write(&json, marker_json(woerter)).await {
+    if let Err(e) = tokio::fs::write(&json, marker_json(woerter, tuerkis)).await {
         tracing::warn!("Marker-Untertitel: Wortliste nicht schreibbar: {e}");
         return false;
     }

@@ -15,6 +15,7 @@ mod nvidia;
 mod config;
 mod cover;
 mod duo;
+mod sprecher;
 mod streamer;
 mod login;
 mod pipeline;

@@ -31,11 +31,12 @@ def worte_laden(pfad):
             z = b.strip().split('\n'); i = next((k for k, x in enumerate(z) if '-->' in x), None)
             if i is None: continue
             a, e = (sek(x.strip().split(' ')[0]) for x in z[i].split('-->')); w = re.sub('<[^>]+>', '', ' '.join(z[i+1:])).split(); n = sum(len(x)+2 for x in w); t = a
-            for x in w: d = (e-a)*(len(x)+2)/n; o.append((x, t, t+d)); t += d   # .srt hat keine Wortzeiten: nach Laenge geschaetzt
+            for x in w: d = (e-a)*(len(x)+2)/n; o.append((x, t, t+d, None)); t += d   # .srt hat keine Wortzeiten: nach Laenge geschaetzt
         return o
     d = json.load(open(pfad, encoding='utf-8'))
     if isinstance(d, dict): d = d.get('words') or [w for s in d.get('segments', []) for w in s.get('words', [])]
-    return [((w.get('word') or w.get('text') or '').strip(), float(w['start']), float(w['end'])) for w in d if 'start' in w and 'end' in w]
+    # Zusatz: optionales Feld "farbe" (rot/tuerkis) je Wort = anderer Sprecher, sonst gilt --farbe
+    return [((w.get('word') or w.get('text') or '').strip(), float(w['start']), float(w['end']), w.get('farbe') if w.get('farbe') in ('rot', 'tuerkis') else None) for w in d if 'start' in w and 'end' in w]
 
 
 def erkennen(video, sprache, modell):
@@ -44,18 +45,18 @@ def erkennen(video, sprache, modell):
     seg, _ = WhisperModel(modell, device='auto', compute_type='auto').transcribe(video, language=sprache, word_timestamps=True, vad_filter=True)
     o = [(w.word.strip(), w.start, w.end) for s in seg for w in s.words]
     json.dump([dict(word=a, start=b, end=c) for a, b, c in o], open(os.path.splitext(video)[0]+'.worte.json', 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
-    return o
+    return [(a, b, c, None) for a, b, c in o]
 
 
 def gruppen(ws, maxw):
     """Kurze Happen: hoechstens maxw Woerter, neuer Happen bei Pause, Satzende oder Ueberlaenge."""
     g = [[]]
-    for t, a, e in ws:
+    for t, a, e, fb in ws:
         s = sauber(t).rstrip('.,:-') or sauber(t)
         if not s: continue
         v = g[-1]
-        if v and (len(v) >= maxw or a-v[-1][2] > .55 or v[-1][3] or textmass(' '.join(x[0] for x in v)+' '+s) > 13): g.append([]); v = g[-1]
-        v.append((s, a, max(e, a+.06), t.rstrip()[-1:] in '.!?'))
+        if v and (len(v) >= maxw or a-v[-1][2] > .55 or v[-1][3] or v[-1][4] != fb or textmass(' '.join(x[0] for x in v)+' '+s) > 13): g.append([]); v = g[-1]   # neuer Happen auch bei Sprecherwechsel
+        v.append((s, a, max(e, a+.06), t.rstrip()[-1:] in '.!?', fb))
     return [x for x in g if x]
 
 
@@ -79,7 +80,7 @@ class Maler:
         if k in self.cache: return self.cache[k]
         if len(self.cache) > 40: self.cache.clear()
         sf = C.ImageSurface(C.FORMAT_ARGB32, self.cw, 520); c = C.Context(sf); lay = self.satz(g); n0 = [i for i in range(len(lay)) if i != akt]
-        fa = ROT if self.a.farbe == 'rot' else TUERKIS
+        farbe = g[0][4] or self.a.farbe; fa = ROT if farbe == 'rot' else TUERKIS
         def dreh(i, x, y, s, ln):
             f = 1.16 if pop else 1.07; c.translate(x+ln/2, y-s/2); c.rotate(-.03 if i % 2 else .025); c.scale(f, f); c.translate(-x-ln/2, -y+s/2)
         if akt is not None:   # Markerbalken ganz unten, damit er keine Nachbarwoerter verdeckt
@@ -89,7 +90,7 @@ class Maler:
         for i in n0+([akt] if akt is not None else []):
             w, x, y, s = lay[i]; ln = textmass(w)*s; c.save()
             if i == akt: dreh(i, x, y, s, ln)
-            z = zeile(random.Random(gi*101+i), w, x, y, s, max(8, s*.17), TINTE if i == akt and self.a.farbe == 'tuerkis' else WEISS, -.02); m = random.Random(gi*31+i*7+boil*131)
+            z = zeile(random.Random(gi*101+i), w, x, y, s, max(8, s*.17), TINTE if i == akt and farbe == 'tuerkis' else WEISS, -.02); m = random.Random(gi*31+i*7+boil*131)
             if i != akt: rand(c, z, s*.17)
             for p, b, f, d in z: pinsel(c, m, p, b*1.22, f, d, 1.5, .12)
             c.restore()
@@ -105,7 +106,7 @@ def main():
     elif a.video: w, h, dauer, fps = info(a.video)
     else: sys.exit('--video oder --bild mit --dauer angeben.')
     fps = min(60, fps); cw = 1080 if h >= w else 1920
-    ws = worte_laden(a.worte) if a.worte else erkennen(a.video, a.sprache, a.modell); ws = [(t, s+a.versatz, e+a.versatz) for t, s, e in ws]; gs = gruppen(ws, a.max_worte)
+    ws = worte_laden(a.worte) if a.worte else erkennen(a.video, a.sprache, a.modell); ws = [(t, s+a.versatz, e+a.versatz, fb) for t, s, e, fb in ws]; gs = gruppen(ws, a.max_worte)
     if not gs: sys.exit('Keine Woerter gefunden.')
     m = Maler(a, cw); leer = bytes(cw*520*4); k = w/cw; y0 = round(a.hoehe*h-250*k); bh = round(520*k/2)*2
     roh = ['-f', 'rawvideo', '-pix_fmt', 'bgra', '-s', f'{cw}x520', '-r', f'{fps:.5f}', '-i', '-']; lage = f'format=gbrap,unpremultiply=inplace=1,scale={w}:{bh}'
