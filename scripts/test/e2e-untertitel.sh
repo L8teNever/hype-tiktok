@@ -140,7 +140,7 @@ V=$(ls "$T"/data/work/vorschau/*.mp4 | head -1); cp "$V" /tmp/e2e-ut-$UT.mp4
 # mit Spoiler-Warnung: die alten Prüfungen (Bild/Ton zu festen Zeiten) laufen auf dem Teil dahinter, GANZ bleibt das ganze Video
 GANZ="$V"
 if [ "${SPOILER:-0}" = 1 ]; then
-  ffmpeg -loglevel error -y -ss 2.7 -i "$GANZ" -c:v libx264 -c:a aac "$T/ohne-warnung.mp4"; V="$T/ohne-warnung.mp4"
+  ffmpeg -loglevel error -y -ss 1.5 -i "$GANZ" -c:v libx264 -c:a aac "$T/ohne-warnung.mp4"; V="$T/ohne-warnung.mp4"
 fi
 ffmpeg -loglevel error -y -ss 1.2 -i "$V" -frames:v 1 /tmp/e2e-ut-$UT.jpg
 if [ "${MARKER:-0}" = 1 ]; then
@@ -205,10 +205,10 @@ if [ "$GROQ" != 0 ]; then
 fi
 if [ "${WECHSEL:-0}" != 1 ]; then
   # SPOILER=1: 2,7 s Warnung vor dem 4-s-Clip (Hook/Untertitel zählen weiter ab Clip-Beginn), sonst nur der Clip
-  SOLL=$([ "${SPOILER:-0}" = 1 ] && echo 6.7 || echo 4.0)
+  SOLL=$([ "${SPOILER:-0}" = 1 ] && echo 5.5 || echo 4.0)
   ffprobe -v error -show_entries format=duration -of csv=p=0 "$GANZ" | python3 -c "import sys; d=float(sys.stdin.read()); print('Videolänge:', d, 'soll', $SOLL); assert abs(d-$SOLL)<0.4" || { echo "Länge passt nicht zur Spoiler-Warnung"; fail=1; }
   if [ "${SPOILER:-0}" = 1 ]; then
-    ffmpeg -loglevel error -y -i "$GANZ" -vf "select='eq(n,40)+eq(n,130)',scale=270:-1,tile=2x1" -frames:v 1 /tmp/e2e-spoiler.jpg
+    ffmpeg -loglevel error -y -i "$GANZ" -vf "select='eq(n,20)+eq(n,90)',scale=270:-1,tile=2x1" -frames:v 1 /tmp/e2e-spoiler.jpg
     curl -s $A/state | python3 -c 'import json,sys; assert json.load(sys.stdin)["hits"][0]["stage2"]["bild"]["spoiler"] is True' || { echo "spoiler nicht am Treffer"; fail=1; }
   fi
 fi
