@@ -145,6 +145,17 @@ CS=$(curl -s -o /tmp/e2e-cover.jpg -w '%{http_code}' "$A/hits/$CID/cover")
 if [ "${MARKER:-0}" = 1 ]; then
   CG=$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0 /tmp/e2e-cover.jpg 2>/dev/null)
   echo "Thumbnail: HTTP $CS, $CG"; [ "$CS" = 200 ] && [ "$CG" = "1080,1920" ] || { echo "Thumbnail fehlt"; fail=1; }
+  # Thumbnail ist das allererste Bild des Videos (Bild 0 ≈ Cover), kurz danach (Bild 6) läuft der Clip
+  ffmpeg -loglevel error -y -i "$V" -vf "select='eq(n,0)+eq(n,6)',scale=270:-1,tile=2x1" -frames:v 1 /tmp/e2e-cover-start.jpg
+  klein() { ffmpeg -loglevel error -y -i "$1" -vf "select='eq(n,$2)',scale=54:96,format=gray" -frames:v 1 -f rawvideo "$3"; }
+  klein /tmp/e2e-cover.jpg 0 "$T/c.raw"; klein "$V" 0 "$T/v0.raw"; klein "$V" 6 "$T/v6.raw"
+  python3 - "$T/c.raw" "$T/v0.raw" "$T/v6.raw" <<'PY' || { echo "Thumbnail steht nicht als erstes Bild im Video"; fail=1; }
+import sys
+c, v0, v6 = (open(p, "rb").read() for p in sys.argv[1:4])
+ab = lambda a, b: sum(abs(x - y) for x, y in zip(a, b)) / max(1, len(a))
+print(f"erstes Bild: Abstand zum Thumbnail {ab(c, v0):.1f}, Bild 6: {ab(c, v6):.1f}")
+sys.exit(0 if len(c) == len(v0) == len(v6) == 54 * 96 and ab(c, v0) < 6 and ab(c, v6) > 12 else 1)
+PY
 else
   [ "$CS" = 404 ] || { echo "Thumbnail ohne Skript? HTTP $CS"; fail=1; }
 fi

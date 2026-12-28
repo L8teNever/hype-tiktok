@@ -87,20 +87,22 @@ fn stelle(zeit_s: Option<f64>, dauer: f64) -> f64 {
 }
 
 /// Cover aus der Quelle, die gerade gerendert wird (Zeiten des `bild` gelten für sie). Ohne `bild.cover` passiert nichts.
-pub async fn aus_video(app: &App, clip: &crate::twitch::Clip, src: &Path, bild: &crate::bild::Bild) {
-    let Some(c) = bild.cover.as_ref() else { return };
+/// Rückgabe: die frisch gemalte Datei (nie eine alte), sonst None.
+pub async fn aus_video(app: &App, clip: &crate::twitch::Clip, src: &Path, bild: &crate::bild::Bild) -> Option<PathBuf> {
+    let c = bild.cover.as_ref()?;
     let dir = crate::bild::preview_dir(app);
     if tokio::fs::create_dir_all(&dir).await.is_err() {
-        return;
+        return None;
     }
     let dauer = crate::video::probe_duration(src).await.unwrap_or(0.0);
     let jpg = datei(app, &clip.id).with_extension("bild.jpg");
     if let Err(e) = crate::video::still(app, src, &jpg, stelle(c.zeit_s, dauer)).await {
         tracing::warn!("Cover für {}: kein Standbild: {e}", clip.id);
-        return;
+        return None;
     }
-    malen(app, &clip.id, &clip.broadcaster_name, &jpg, c).await;
+    let ok = malen(app, &clip.id, &clip.broadcaster_name, &jpg, c).await;
     let _ = tokio::fs::remove_file(&jpg).await;
+    ok.then(|| datei(app, &clip.id))
 }
 
 /// GET /api/hits/{id}/cover → das Cover als JPEG; gibt es noch keins, wird es aus dem Standbild der Clip-Mitte gemalt

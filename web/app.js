@@ -489,6 +489,7 @@ function renderTikTok() {
   $("s-tt-hook").checked = s.hook !== false;
   $("s-tt-outro").checked = s.outro !== false;
   $("s-tt-spoiler").checked = s.spoiler_intro !== false;
+  $("s-tt-cover").checked = s.cover_im_video !== false;
   $("s-tt-duo").checked = s.zweite_sicht !== false;
   $("s-tt-zensur").checked = s.zensieren !== false;
   $("s-tt-hw").checked = s.helfer_whisper === true;
@@ -937,6 +938,7 @@ $("settings").oninput = () => { state.settingsDirty = true; };
         untertitel_stil: $("s-tt-stil").value,
         outro: $("s-tt-outro").checked,
         spoiler_intro: $("s-tt-spoiler").checked,
+        cover_im_video: $("s-tt-cover").checked,
         zweite_sicht: $("s-tt-duo").checked,
         hook: $("s-tt-hook").checked,
         zensieren: $("s-tt-zensur").checked,

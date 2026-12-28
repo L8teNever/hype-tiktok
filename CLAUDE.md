@@ -92,8 +92,11 @@
   dem Paket des Nutzers (`scripts/marker/marker_stil.py`, Aufruf `COVER_CMD`, leer = keins; jeder Wert als `--name=wert`, Kanalname nur a–z/0–9/_,
   Figur rot/türkis wie `untertitel_stil`). `cover::aus_video` läuft nach dem Rendern (`fetch_and_render`, `endkontrolle`): Standbild der Quelle bei
   `zeit_s` (wandert in `wechsel_verschieben` mit; `Bild::nur_start` bzw. Zeit außerhalb → Mitte) → `work/vorschau/<id>.cover.jpg` (bleibt 7 Tage).
-  `GET /api/hits/{id}/cover` liefert es bzw. malt es aus dem Standbild der Clip-Mitte; die Vorschau zeigt es klein (`pv-cover`). Es wird noch
-  NICHT als Cover bei TikTok/YouTube gesetzt. Fehler → kein Thumbnail, nie Abbruch. Test: `MARKER=1 GROQ=gut scripts/test/e2e-untertitel.sh` (`/tmp/e2e-cover.jpg`).
+  `GET /api/hits/{id}/cover` liefert es bzw. malt es aus dem Standbild der Clip-Mitte; die Vorschau zeigt es klein (`pv-cover`). Als Cover wird es nicht hochgeladen,
+  sondern steht (Einstellung `cover_im_video`, Standard an) die ersten `tiktok::COVER_S` (0,1 s) als allererstes Bild im Video: `Render.cover` =
+  allerletzter Eingang, `overlay=enable='lt(t,…)'` über das fertige Bild (auch über die Spoiler-Warnung; Ton/Zeiten unverändert). Dafür malt
+  `aus_video` VOR dem Rendern und gibt nur eine frisch gemalte Datei zurück. PC-Helfer: `cover.jpg` kennt erst die neue exe (alte lehnt ab →
+  Server rendert). Endkontrolle: Tafel beginnt hinter dem Thumbnail. Ob TikTok/YouTube das erste Bild wirklich als Cover nehmen, ist ungeprüft. Fehler → kein Thumbnail, nie Abbruch. Test: `MARKER=1 GROQ=gut scripts/test/e2e-untertitel.sh` (`/tmp/e2e-cover.jpg`).
 - NVIDIA-Untertitel (`nvidia.rs`, Einstellungen „NVIDIA-Untertitel“): gehostetes Whisper large-v3 auf build.nvidia.com (Riva gRPC
   `grpc.nvcf.nvidia.com:443`, `function-id` per `NVIDIA_ASR_FUNCTION`, Standard ungeprüft). `scripts/nvidia-asr.py` (pip `nvidia-riva-client`,
   Aufruf `NVIDIA_ASR_CMD`) schickt FLAC 16 kHz mono, schreibt SRT ein Wort je Block; Exit 2 = Limit → `PAUSE_S` (600 s) nur Helfer,

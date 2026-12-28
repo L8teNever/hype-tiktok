@@ -123,6 +123,9 @@ pub struct Settings {
     /// Spoiler-Warnung vor Clips, die Sonnet als Spoiler meldet (`bild.spoiler`)
     #[serde(default = "default_true")]
     pub spoiler_intro: bool,
+    /// Thumbnail (`bild.cover`) als allererstes Bild ins Video (`tiktok::COVER_S`), damit die Plattformen es als Cover nehmen
+    #[serde(default = "default_true")]
+    pub cover_im_video: bool,
     /// streamt der Kanal mit einem anderen Streamer zusammen: dessen Sicht auf denselben Moment darunterlegen
     #[serde(default = "default_true")]
     pub zweite_sicht: bool,
@@ -455,6 +458,7 @@ impl PipelineState {
                 untertitel_stil: stil_standard(),
                 outro: true,
                 spoiler_intro: true,
+                cover_im_video: true,
                 zweite_sicht: true,
                 streamer_wissen: true,
                 hook: true,
@@ -1290,6 +1294,7 @@ pub struct SettingsBody {
     untertitel: Option<bool>,
     outro: Option<bool>,
     spoiler_intro: Option<bool>,
+    cover_im_video: Option<bool>,
     zweite_sicht: Option<bool>,
     streamer_wissen: Option<bool>,
     hook: Option<bool>,
@@ -1347,6 +1352,9 @@ pub async fn put_settings(State(app): State<App>, Json(body): Json<SettingsBody>
         }
         if let Some(o) = body.spoiler_intro {
             s.spoiler_intro = o;
+        }
+        if let Some(o) = body.cover_im_video {
+            s.cover_im_video = o;
         }
         if let Some(z) = body.streamer_wissen {
             s.streamer_wissen = z;

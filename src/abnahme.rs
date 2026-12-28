@@ -187,7 +187,8 @@ pub async fn pruefen(app: &App, clip: &Clip, src: &Path, video: &Path, bild: &Bi
     let outro = crate::tiktok::outro(app).await.map(|(_, l)| l).unwrap_or(0.0);
     let intro = crate::tiktok::intro(app, bild).await.map(|(_, l)| l).unwrap_or(0.0);
     let dauer = crate::video::probe_duration(video).await.map(|d| (d - outro - intro).max(1.0)).unwrap_or(clip.duration);
-    let tafel = crate::video::contact_sheet_ab(app, video, &dir.join("tafel.jpg"), intro, dauer, 3, 360).await;
+    // ganz vorn steht evtl. kurz das Thumbnail (`tiktok::COVER_S`) – die Tafel beginnt knapp dahinter
+    let tafel = crate::video::contact_sheet_ab(app, video, &dir.join("tafel.jpg"), intro.max(crate::tiktok::COVER_S * 2.0), dauer, 3, 360).await;
     let mitte = crate::video::still(app, video, &dir.join("mitte.jpg"), intro + dauer * 0.45).await;
     let quelle = crate::video::contact_sheet(app, src, &dir.join("quelle.jpg"), crate::video::probe_duration(src).await.unwrap_or(dauer), 3, 480)
         .await

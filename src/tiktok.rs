@@ -604,11 +604,8 @@ pub async fn fetch_and_render(
     let q = fetch_source(app, clip, src, out, report).await?;
     report("schneidet", "wird ins Hochformat gebracht");
     let bild = bild_von(app, &clip.id, &q);
-    let res = render(app, src, out, &clip.broadcaster_name, &bild, &q).await;
-    if res.is_ok() {
-        crate::cover::aus_video(app, clip, src, &bild).await;
-    }
-    res
+    let cover = crate::cover::aus_video(app, clip, src, &bild).await;
+    render(app, src, out, &clip.broadcaster_name, &bild, &q, cover.as_deref()).await
 }
 
 /// Quelle laden, sichtbaren Bereich messen, Untertitel erstellen (noch nicht rendern)
@@ -698,10 +695,10 @@ async fn endkontrolle(
     // zeigt das Video nur den Ausschnitt, ändert ein anderes Layout nichts
     let aus_fest = q.aus.as_ref().is_some_and(|a| a.zeiten.is_empty());
     let mut bild = bild_von(app, &clip.id, q);
-    crate::cover::aus_video(app, clip, src, &bild).await;
+    let cover = crate::cover::aus_video(app, clip, src, &bild).await;
     for runde in 0..2 {
         report("schneidet", if runde == 0 { "wird ins Hochformat gebracht" } else { "wird nach Opus' Vorschlag neu gerendert" });
-        render(app, src, out, &clip.broadcaster_name, &bild, q).await?;
+        render(app, src, out, &clip.broadcaster_name, &bild, q, cover.as_deref()).await?;
         report("prueft", "Opus schaut sich das fertige Video an");
         let u = crate::abnahme::pruefen(app, clip, src, out, &bild, runde == 0, aus_fest, &q.ton.gesagt).await;
         if let Some(l) = &u.lehre {
@@ -824,7 +821,10 @@ async fn render(
     channel: &str,
     bild: &crate::bild::Bild,
     q: &Quelle,
+    cover: Option<&FsPath>,
 ) -> anyhow::Result<()> {
+    // Thumbnail als erstes Bild nur, wenn eingeschaltet
+    let cover = cover.filter(|_| app.state.lock().unwrap().settings.cover_im_video);
     // eigene Untertitel im Stream → unsere weglassen (Piepen bleibt); Hook oben am Anfang, wenn eingeschaltet
     // Stil „Marker“: gemalter Streifen als eigenes Video, wird im Render aufgelegt; klappt das nicht → klassische ASS-Untertitel
     let stil = app.state.lock().unwrap().settings.untertitel_stil.clone();
@@ -853,7 +853,7 @@ async fn render(
         Some(d) => format!("{channel}+{d}"),
         None => channel.to_string(),
     };
-    let res = render_mit(app, src, out, &kanaele, bild, q, ass, marker.then_some(mov_pfad.as_path())).await;
+    let res = render_mit(app, src, out, &kanaele, bild, q, ass, marker.then_some(mov_pfad.as_path()), cover).await;
     if marker {
         let _ = tokio::fs::remove_file(&mov_pfad).await;
     }
@@ -863,6 +863,7 @@ async fn render(
     res
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn render_mit(
     app: &App,
     src: &FsPath,
@@ -872,6 +873,7 @@ async fn render_mit(
     q: &Quelle,
     ass: Option<&FsPath>,
     marker: Option<&FsPath>,
+    cover: Option<&FsPath>,
 ) -> anyhow::Result<()> {
     let outro = outro(app).await;
     let intro = intro(app, bild).await;
@@ -901,6 +903,10 @@ async fn render_mit(
         if let Some((d, _)) = &outro {
             dateien.push(("outro.mp4".into(), d.into()));
         }
+        // kennt erst die neue exe (alte lehnt ab → Server rendert)
+        if let Some(c) = cover {
+            dateien.push(("cover.jpg".into(), c.to_path_buf()));
+        }
         let r = Render {
             graph: crate::bild::filter(bild, q.aus.as_ref(), ass.map(|_| FsPath::new("ut.ass")), channel, font.map(|_| "font.ttf")),
             piep: &q.ton.piep,
@@ -909,6 +915,7 @@ async fn render_mit(
             outro: outro.as_ref().map(|(_, l)| ("outro.mp4", *l, outro_ton)),
             intro: None,
             marker: marker.map(|_| "ut.mov"),
+            cover: cover.map(|_| "cover.jpg"),
             out: "out.mp4",
         };
         if crate::helfer::ausfuehren(app, crate::helfer::Art::Render, true, dateien, r.args(), "out.mp4", out, 45, 900).await {
@@ -916,6 +923,7 @@ async fn render_mit(
         }
     }
     let marker_s = marker.map(|m| m.to_string_lossy().into_owned());
+    let cover_s = cover.map(|m| m.to_string_lossy().into_owned());
     let r = Render {
         graph: crate::bild::filter(bild, q.aus.as_ref(), ass, channel, font),
         piep: &q.ton.piep,
@@ -924,6 +932,7 @@ async fn render_mit(
         outro: outro.as_ref().map(|(d, l)| (d.as_str(), *l, outro_ton)),
         intro: intro.as_ref().map(|(d, l)| (d.as_str(), *l, intro_ton)),
         marker: marker_s.as_deref(),
+        cover: cover_s.as_deref(),
         out: &out.to_string_lossy(),
     };
     let mut cmd = tokio::process::Command::new(&app.cfg.ffmpeg_bin);
@@ -944,8 +953,13 @@ struct Render<'a> {
     intro: Option<(&'a str, f64, bool)>,
     /// gemalte Marker-Untertitel: durchsichtiger Streifen (letzter Eingang), liegt ab `bild::MARKER_Y` über dem Hauptteil
     marker: Option<&'a str>,
+    /// Thumbnail (1080×1920): liegt die ersten `COVER_S` über dem allerersten Bild des fertigen Videos (allerletzter Eingang)
+    cover: Option<&'a str>,
     out: &'a str,
 }
+
+/// so lange steht das Thumbnail ganz am Anfang (3 Bilder bei 30/s) – als erstes Bild nehmen es die Plattformen als Cover
+pub const COVER_S: f64 = 0.1;
 
 impl Render<'_> {
     /// ffmpeg-Argumente (ohne Programmnamen)
@@ -1012,8 +1026,19 @@ impl Render<'_> {
             a.extend(["-t".into(), "180".into(), "-i".into(), self.src.into()]);
             (v, au) = ("[v]", if ton.is_some() { "[a]" } else { "0:a?" });
         }
+        let mut eingaenge = 1 + usize::from(self.intro.is_some()) + usize::from(self.outro.is_some());
         if let Some(m) = self.marker.filter(|_| self.graph.ends_with("[v]")) {
             a.extend(["-i".into(), m.into()]);
+            eingaenge += 1;
+        }
+        let mut v = v;
+        if let Some(c) = self.cover {
+            // über das allererste Bild (auch über die Spoiler-Warnung); Ton und alle Zeiten bleiben, wie sie sind
+            a.extend(["-i".into(), c.into()]);
+            graph = format!(
+                "{graph};[{eingaenge}:v]scale=1080:1920,setsar=1[cb];{v}[cb]overlay=x=0:y=0:enable='lt(t,{COVER_S})',format=yuv420p[vc]"
+            );
+            v = "[vc]";
         }
         a.extend(["-filter_complex".into(), graph, "-map".into(), v.into(), "-map".into(), au.into()]);
         a.extend(
