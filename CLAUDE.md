@@ -97,6 +97,15 @@
   allerletzter Eingang, `overlay=enable='lt(t,…)'` über das fertige Bild (auch über die Spoiler-Warnung; Ton/Zeiten unverändert). Dafür malt
   `aus_video` VOR dem Rendern und gibt nur eine frisch gemalte Datei zurück. PC-Helfer: `cover.jpg` kennt erst die neue exe (alte lehnt ab →
   Server rendert). Endkontrolle: Tafel beginnt hinter dem Thumbnail. Ob TikTok/YouTube das erste Bild wirklich als Cover nehmen, ist ungeprüft. Fehler → kein Thumbnail, nie Abbruch. Test: `MARKER=1 GROQ=gut scripts/test/e2e-untertitel.sh` (`/tmp/e2e-cover.jpg`).
+- Bereiche abdecken (`bild.zensur`, kein Schalter): Sonnet darf bis `ZENSUR_MAX` (4) Rechtecke im ORIGINALBILD nennen (Prozent x/y/b/h,
+  optional `von_s`/`bis_s`; laut Prompt nur private Daten, kurz gezeigte anstößige Bilder, hasserfüllte Schrift – meist leer) → `bild::zensur_lesen`
+  (nur Zahlen, + `ZENSUR_RAND`, geklemmt; Zeit nur wenn beide Werte passen, sonst ganzes Video) → `bild::filter` setzt per `zensiert` eine
+  `drawbox`-Kette (schwarz, `zensur_kette`) VOR alle Zweige: `[0:v]` kommt dann nur noch einmal vor, die Zweige lesen `[zq0]…` (split).
+  Zeiten wandern in `wechsel_verschieben` mit, `nur_start` → ohne Zeit (ganzes Video), `bei(t)` → nur was zu `t` gilt (Standbilder).
+  Thumbnail: `cover::abgedeckt` deckt das Standbild vor dem Malen ab (misslingt das → kein Thumbnail). Zweite Sicht: `duo::mischen` deckt die
+  eigene Sicht vor dem Zuschneiden ab (ohne Zeiten). Opus-Vorschlag behält Sonnets Bereiche und darf weitere nennen; `quelle.jpg` der
+  Endkontrolle bleibt unabgedeckt (Prompt: nur das fertige Video zählt). Test: `ZENSUR=1 MARKER=1 GROQ=gut scripts/test/e2e-untertitel.sh`
+  (`/tmp/e2e-zensur.jpg`).
 - Sprecher-Farben (`sprecher.rs`, Einstellung `sprecher_farben`, Standard an): nach dem Whisper-Lauf läuft `scripts/sprecher.py` (im Image
   `/opt/hype/sprecher.py`, Aufruf `SPRECHER_CMD`, leer = aus; pip `sherpa-onnx`, Modelle `segmentierung.onnx`/`stimme.onnx` in
   `SPRECHER_MODELLE` = `/opt/hype/sprecher`, im Dockerfile mit SHA-256 von GitHub geladen) auf derselben WAV, auf der Server-CPU (ein Lauf

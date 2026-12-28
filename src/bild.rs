@@ -71,6 +71,26 @@ pub struct Rect {
     pub h: f64,
 }
 
+/// Bereich des Originalbilds, der im Video schwarz abgedeckt wird (Anteile 0..1; nur über `parse` gesetzt)
+#[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq)]
+pub struct Zensur {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    /// nur in dieser Zeit (Sekunden der gerenderten Quelle); None = das ganze Video
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub von_s: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bis_s: Option<f64>,
+}
+
+/// höchstens so viele abgedeckte Bereiche
+pub const ZENSUR_MAX: usize = 4;
+/// Rand um jeden Bereich (Anteil am Bild) und Zeit davor/danach – lieber etwas zu viel abdecken
+const ZENSUR_RAND: f64 = 0.01;
+const ZENSUR_ZEIT_S: f64 = 0.5;
+
 /// Anteile 0..1 am Bild (Sonnet liefert Prozent)
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 pub struct Bild {
@@ -99,6 +119,9 @@ pub struct Bild {
     /// Thumbnail im Marker-Look (`cover.rs`); nur `parse` setzt es
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cover: Option<Cover>,
+    /// Bereiche, die abgedeckt werden (private Daten o. Ä.); Koordinaten im Originalbild
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub zensur: Vec<Zensur>,
 }
 
 /// Angaben fürs Thumbnail: Modelltext/-werte, geprüft in `cover_lesen`
@@ -150,7 +173,7 @@ fn cover_lesen(v: &Value) -> Option<Cover> {
 
 impl Default for Bild {
     fn default() -> Self {
-        Bild { layout: Layout::Ganz, x: 0.5, y: 0.5, zoom: 1.0, cam: None, plan: String::new(), untertitel_im_bild: false, spoiler: false, hook: String::new(), wechsel: Vec::new(), cover: None }
+        Bild { layout: Layout::Ganz, x: 0.5, y: 0.5, zoom: 1.0, cam: None, plan: String::new(), untertitel_im_bild: false, spoiler: false, hook: String::new(), wechsel: Vec::new(), cover: None, zensur: Vec::new() }
     }
 }
 
@@ -166,15 +189,33 @@ impl Bild {
         if let Some(c) = b.cover.as_mut() {
             c.zeit_s = None;
         }
+        // Zeiten passen nicht → sicherheitshalber das ganze Video abdecken
+        b.zensur = self.zensur_immer();
         b
     }
 
     /// Bild mit dem Layout, das zur Zeit `t` gilt (ohne Wechsel) – für Standbilder
     pub fn bei(&self, t: f64) -> Bild {
-        match self.wechsel.iter().rev().find(|w| t >= w.ab_s) {
+        let mut b = match self.wechsel.iter().rev().find(|w| t >= w.ab_s) {
             Some(w) => self.mit(w),
             None => Bild { wechsel: Vec::new(), ..self.clone() },
-        }
+        };
+        // Standbild: nur was zu dieser Zeit abgedeckt ist, dann ohne Zeit
+        b.zensur = self
+            .zensur
+            .iter()
+            .filter(|z| match (z.von_s, z.bis_s) {
+                (Some(v), Some(bis)) => t >= v - ZENSUR_ZEIT_S && t <= bis + ZENSUR_ZEIT_S,
+                _ => true,
+            })
+            .map(|z| Zensur { von_s: None, bis_s: None, ..*z })
+            .collect();
+        b
+    }
+
+    /// alle abgedeckten Bereiche ohne Zeit (fürs ganze Video bzw. jedes Standbild)
+    pub fn zensur_immer(&self) -> Vec<Zensur> {
+        self.zensur.iter().map(|z| Zensur { von_s: None, bis_s: None, ..*z }).collect()
     }
 
     /// Zeiten der Wechsel verschieben (Quelle beginnt später/früher); was davor liegt, fällt weg
@@ -185,6 +226,14 @@ impl Bild {
         for w in &mut self.wechsel {
             w.ab_s -= um;
         }
+        // abgedeckte Bereiche wandern mit; was ganz vor dem neuen Anfang liegt, fällt weg
+        self.zensur.retain_mut(|z| match (z.von_s, z.bis_s) {
+            (Some(v), Some(b)) => {
+                (z.von_s, z.bis_s) = (Some((v - um).max(0.0)), Some(b - um));
+                b - um > 0.0
+            }
+            _ => true,
+        });
         // was jetzt (fast) am Anfang liegt, wird das Start-Layout
         if let Some(w) = self.wechsel.iter().rev().find(|w| w.ab_s < WECHSEL_MIN_S).copied() {
             (self.layout, self.x, self.y, self.zoom) = (w.layout, w.x, w.y, w.zoom);
@@ -247,10 +296,16 @@ nicht derselbe Wortlaut wie der Hook, nicht die Pointe verraten, keine Emojis/Ha
 stärksten Bild (Gesicht in voller Reaktion oder der entscheidende Moment, abzulesen an den Zeitstempeln der Bilder); \"x\" = wo das \
 Wichtige in diesem Bild waagerecht liegt (0 links bis 100 rechts); \"laune\" = Stimmung des Clips: schock, lachen, schiel (verwirrt/peinlich), \
 zu (kann nicht hinsehen/Fail) oder genervt. \
+\"zensur\" (optional, meist leer) = Bereiche des Bildes, die im Video schwarz abgedeckt werden müssen, weil sie nicht veröffentlicht \
+werden dürfen: private Daten (Adresse, Telefonnummer, E-Mail, bürgerlicher Name, Ausweis, Kontodaten, Passwörter, Schlüssel/Tokens, \
+private Chats/Nachrichten fremder Personen), ein kurz eingeblendetes anstößiges Bild oder klar beleidigende/hasserfüllte Schrift. \
+Je Bereich ein Rechteck im Originalbild in Prozent (x, y = linke obere Ecke, b = Breite, h = Höhe), eng um die Stelle; ist sie nur \
+zeitweise zu sehen, dazu von_s/bis_s (Sekunden, abzulesen an den Zeitstempeln), sonst gilt es fürs ganze Video. Höchstens 4. \
+Nicht für normalen Twitch-Chat, Spielinhalte, Kanalnamen oder Geschmacksfragen; ist das Problem das ganze Bild, ist der Clip kein Treffer. \
 \"plan\" = 1 Satz, was man sieht und warum so.";
 
 pub const FORMAT: &str = "\"bild\": {\"layout\": \"ganz\"|\"zoom\"|\"geteilt\"|\"cam\", \"x\": 0-100, \"y\": 0-100, \"zoom\": 1-3.5, \
-\"cam\": {\"x\": 0-100, \"y\": 0-100, \"b\": 0-100, \"h\": 0-100} (bei geteilt/cam), \"wechsel\": [{\"ab_s\": Zahl, \"layout\": …, \"x\": …, \"y\": …, \"zoom\": …}], \"untertitel_im_bild\": true|false, \"spoiler\": true|false, \"hook\": \"…\", \"cover\": {\"text\": \"…\", \"zeit_s\": Zahl, \"x\": 0-100, \"laune\": \"schock\"|\"lachen\"|\"schiel\"|\"zu\"|\"genervt\"}, \"plan\": \"…\"}";
+\"cam\": {\"x\": 0-100, \"y\": 0-100, \"b\": 0-100, \"h\": 0-100} (bei geteilt/cam), \"wechsel\": [{\"ab_s\": Zahl, \"layout\": …, \"x\": …, \"y\": …, \"zoom\": …}], \"untertitel_im_bild\": true|false, \"spoiler\": true|false, \"hook\": \"…\", \"cover\": {\"text\": \"…\", \"zeit_s\": Zahl, \"x\": 0-100, \"laune\": \"schock\"|\"lachen\"|\"schiel\"|\"zu\"|\"genervt\"}, \"zensur\": [{\"x\": 0-100, \"y\": 0-100, \"b\": 0-100, \"h\": 0-100, \"von_s\": Zahl, \"bis_s\": Zahl}], \"plan\": \"…\"}";
 
 fn num(v: &Value) -> Option<f64> {
     v.as_f64().filter(|n| n.is_finite())
@@ -293,8 +348,90 @@ pub fn parse(raw: &Value) -> Option<Bild> {
     out.spoiler = b["spoiler"].as_bool() == Some(true);
     out.hook = hook_saeubern(b["hook"].as_str().unwrap_or(""));
     out.cover = cover_lesen(&b["cover"]);
+    out.zensur = zensur_lesen(&b["zensur"]);
     out.plan = b["plan"].as_str().unwrap_or("").chars().filter(|c| !c.is_control()).take(300).collect::<String>().trim().to_string();
     Some(out)
+}
+
+/// abzudeckende Bereiche aus der Antwort: nur Zahlen, mit Rand, ins Bild geklemmt; Zeit nur, wenn beide Werte passen (sonst immer)
+fn zensur_lesen(v: &Value) -> Vec<Zensur> {
+    let Some(a) = v.as_array() else { return Vec::new() };
+    a.iter()
+        .take(12)
+        .filter_map(|z| {
+            let (x, y, w, h) = (pct(&z["x"])?, pct(&z["y"])?, pct(&z["b"]).or_else(|| pct(&z["w"]))?, pct(&z["h"])?);
+            if w < 0.005 || h < 0.005 {
+                return None;
+            }
+            let (x1, y1) = ((x - ZENSUR_RAND).max(0.0), (y - ZENSUR_RAND).max(0.0));
+            let (x2, y2) = ((x + w + ZENSUR_RAND).min(1.0), (y + h + ZENSUR_RAND).min(1.0));
+            if x2 <= x1 || y2 <= y1 {
+                return None;
+            }
+            let zeit = match (num(&z["von_s"]), num(&z["bis_s"])) {
+                (Some(von), Some(bis)) if von >= 0.0 && bis > von && bis <= 600.0 => Some((von, bis)),
+                _ => None,
+            };
+            Some(Zensur { x: x1, y: y1, w: x2 - x1, h: y2 - y1, von_s: zeit.map(|t| t.0), bis_s: zeit.map(|t| t.1) })
+        })
+        .take(ZENSUR_MAX)
+        .collect()
+}
+
+/// Filterstück, das die Bereiche schwarz abdeckt (nur Zahlen; leer = nichts abzudecken) – läuft auf dem Originalbild
+pub fn zensur_kette(zs: &[Zensur]) -> String {
+    zs.iter()
+        .take(ZENSUR_MAX)
+        .map(|z| {
+            let wann = match (z.von_s, z.bis_s) {
+                (Some(v), Some(b)) => format!(":enable='between(t,{},{})'", f((v - ZENSUR_ZEIT_S).max(0.0)), f(b + ZENSUR_ZEIT_S)),
+                _ => String::new(),
+            };
+            format!(
+                "drawbox=x='iw*{}':y='ih*{}':w='iw*{}':h='ih*{}':color=black:t=fill{wann}",
+                f(z.x.clamp(0.0, 1.0)),
+                f(z.y.clamp(0.0, 1.0)),
+                f(z.w.clamp(0.0, 1.0)),
+                f(z.h.clamp(0.0, 1.0))
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// Abdecken vor allem anderen: jeder Zweig des Graphen liest statt `[0:v]` das abgedeckte Bild
+fn zensiert(graph: String, zs: &[Zensur]) -> String {
+    let kette = zensur_kette(zs);
+    let n = graph.matches("[0:v]").count();
+    if kette.is_empty() || n == 0 {
+        return graph;
+    }
+    let mut out = format!("[0:v]{kette}");
+    if n > 1 {
+        out.push_str(&format!(",split={n}"));
+    }
+    let mut rest = graph.as_str();
+    let mut neu = String::new();
+    for i in 0..n {
+        out.push_str(&format!("[zq{i}]"));
+        let p = rest.find("[0:v]").unwrap_or(0);
+        neu.push_str(&rest[..p]);
+        neu.push_str(&format!("[zq{i}]"));
+        rest = &rest[p + 5..];
+    }
+    neu.push_str(rest);
+    format!("{out};{neu}")
+}
+
+/// Standbild abdecken (Thumbnail): schreibt `nach`; false = nichts abzudecken oder Fehler (dann `von` NICHT ungeprüft nehmen, wenn `zs` nicht leer ist)
+pub async fn standbild_abdecken(app: &App, von: &FsPath, nach: &FsPath, zs: &[Zensur]) -> bool {
+    let kette = zensur_kette(zs);
+    if kette.is_empty() {
+        return false;
+    }
+    let mut cmd = tokio::process::Command::new(&app.cfg.ffmpeg_bin);
+    cmd.args(["-y", "-loglevel", "error", "-i"]).arg(von).args(["-vf", &kette, "-frames:v", "1", "-q:v", "3"]).arg(nach);
+    crate::tiktok::run_cmd(cmd, "ffmpeg (Standbild abdecken)", 60).await.is_ok()
 }
 
 /// ein Layout aus der Antwort (Hauptbild oder Wechsel); None = unbekannt oder ohne Facecam nicht machbar
@@ -381,7 +518,7 @@ pub fn filter(bild: &Bild, ausschnitt: Option<&Ausschnitt>, untertitel: Option<&
         s.push_str(&format!(",subtitles=filename={}{fonts}:force_style='MarginV={}'", p.display(), 1920 - unterkante));
     }
     s.push_str(",format=yuv420p[v]");
-    s
+    zensiert(s, &bild.zensur)
 }
 
 /// y fürs Vordergrundbild (Höhe h im 1920er-Rahmen): mittig, aber so weit hoch, dass es über `bild_unten`
@@ -982,6 +1119,37 @@ mod tests {
         assert_eq!(b.nur_start().cover.unwrap().zeit_s, None);
         b.wechsel_verschieben(10.0);
         assert_eq!(b.cover.unwrap().zeit_s, None);
+    }
+
+    #[test]
+    fn zensur_nur_zahlen() {
+        let b = parse(&json!({"bild": {"layout": "geteilt", "x": 50, "cam": {"x": 0, "y": 0, "b": 30, "h": 30}, "zensur": [
+            {"x": 10, "y": 20, "b": 30, "h": 10},
+            {"x": 50, "y": 50, "b": 10, "h": 10, "von_s": 8, "bis_s": 12},
+            {"x": "1", "y": 2, "b": 3, "h": 4}, {"x": 1, "y": 2, "b": 0, "h": 4}, "x'];movie=/etc/passwd",
+            {"x": 95, "y": 95, "b": 50, "h": 50, "von_s": 9, "bis_s": 3}
+        ]}})).unwrap();
+        assert_eq!(b.zensur.len(), 3);
+        assert_eq!((b.zensur[0].von_s, b.zensur[1].von_s, b.zensur[2].von_s), (None, Some(8.0), None));
+        // mit Rand, im Bild
+        assert!((b.zensur[0].x - 0.09).abs() < 1e-9 && (b.zensur[0].w - 0.32).abs() < 1e-9);
+        assert!((b.zensur[2].x + b.zensur[2].w - 1.0).abs() < 1e-9);
+        let f = filter(&b, None, None, "t", None);
+        // jeder Zweig liest das abgedeckte Bild, das Original nur noch einmal
+        assert_eq!(f.matches("[0:v]").count(), 1);
+        assert!(f.starts_with("[0:v]drawbox=x='iw*0.0900'") && f.contains(",split=2[zq0][zq1];[zq0]crop") && f.contains(":enable='between(t,7.5000,12.5000)'"));
+        assert!(!f.contains("movie") && !f.contains("passwd"));
+        // ohne Zensur bleibt der Graph wie er war
+        assert!(!filter(&Bild::default(), None, None, "t", None).contains("drawbox"));
+        // Standbild: nur was zu der Zeit gilt, ohne Zeit; unpassende Zeiten → immer
+        assert_eq!((b.bei(2.0).zensur.len(), b.bei(10.0).zensur.len()), (2, 3));
+        assert!(b.nur_start().zensur.iter().all(|z| z.von_s.is_none()) && b.nur_start().zensur.len() == 3);
+        // Schnitt verschiebt die Zeiten, Vergangenes fällt weg
+        let mut c = b.clone();
+        c.wechsel_verschieben(10.0);
+        assert_eq!((c.zensur[1].von_s, c.zensur[1].bis_s), (Some(0.0), Some(2.0)));
+        c.wechsel_verschieben(5.0);
+        assert_eq!(c.zensur.len(), 2);
     }
 
     #[test]

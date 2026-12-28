@@ -188,7 +188,7 @@ async fn pcm(app: &App, src: &Path) -> anyhow::Result<Vec<i16>> {
 /// Zweite Sicht unter die geladene Quelle legen: `src` (beginnt etwa bei `start_s` der eigenen Aufzeichnung, ±`spiel_s`)
 /// wird durch ein fertiges 1080×1920-Bild ersetzt – oben die eigene Sicht (Streifen um `x`), unten die des Mitstreamers,
 /// Ton von der eigenen. Zeiten und Länge bleiben gleich.
-pub async fn mischen(app: &App, src: &Path, p: &Partner, start_s: f64, spiel_s: f64, x: f64) -> anyhow::Result<()> {
+pub async fn mischen(app: &App, src: &Path, p: &Partner, start_s: f64, spiel_s: f64, x: f64, zensur: &[crate::bild::Zensur]) -> anyhow::Result<()> {
     anyhow::ensure!(crate::video::valid_video_id(&p.video_id) && start_s.is_finite() && spiel_s.is_finite(), "ungültige Angaben");
     let dauer = crate::video::probe_duration(src).await.ok_or_else(|| anyhow::anyhow!("Länge unbekannt"))?;
     let spiel_s = spiel_s.clamp(5.0, 75.0);
@@ -217,7 +217,10 @@ pub async fn mischen(app: &App, src: &Path, p: &Partner, start_s: f64, spiel_s: 
                 x.clamp(0.0, 1.0)
             )
         };
-        let graph = format!("[0:v]{}[o];[1:v]{}[u];[o][u]vstack=shortest=1,format=yuv420p[v]", streifen(x), streifen(0.5));
+        // abzudeckende Bereiche gelten fürs eigene Originalbild → vor dem Zuschneiden (nur Zahlen)
+        let ab_decken = crate::bild::zensur_kette(zensur);
+        let ab_decken = if ab_decken.is_empty() { String::new() } else { format!("{ab_decken},") };
+        let graph = format!("[0:v]{ab_decken}{}[o];[1:v]{}[u];[o][u]vstack=shortest=1,format=yuv420p[v]", streifen(x), streifen(0.5));
         let mut cmd = tokio::process::Command::new(&app.cfg.ffmpeg_bin);
         cmd.args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
             .arg(src)

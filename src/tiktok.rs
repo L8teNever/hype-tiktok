@@ -616,13 +616,15 @@ pub async fn fetch_source(
     out: &FsPath,
     report: &(dyn Fn(&str, &str) + Sync),
 ) -> anyhow::Result<Quelle> {
-    let (schnitt, kuerzen, partner, x_oben) = {
+    let (schnitt, kuerzen, partner, x_oben, zensur) = {
         let st = app.state.lock().unwrap();
         let v = st.hits.iter().find(|h| h.clip.id == clip.id).and_then(|h| h.stage2.as_ref());
         // Streifen der eigenen Sicht: Sonnets x, wenn es eins gewählt hat (zoom/geteilt), sonst Mitte
         let x = v.and_then(|v| v.bild.as_ref()).filter(|b| matches!(b.layout, crate::bild::Layout::Zoom | crate::bild::Layout::Geteilt)).map_or(0.5, |b| b.x);
         let partner = v.and_then(|v| v.partner.clone()).filter(|_| st.settings.zweite_sicht);
-        (v.and_then(|v| v.schnitt.clone()), v.and_then(|v| v.kuerzen), partner, x)
+        // zweite Sicht baut die Quelle um → dort gleich abdecken (ohne Zeiten: das ganze Video)
+        let zensur = v.and_then(|v| v.bild.as_ref()).map(|b| b.zensur_immer()).unwrap_or_default();
+        (v.and_then(|v| v.schnitt.clone()), v.and_then(|v| v.kuerzen), partner, x, zensur)
     };
     let schnitt_ab = schnitt.as_ref().map(|c| c.start_s);
     let mut from_vod = false;
@@ -662,7 +664,7 @@ pub async fn fetch_source(
         };
         if let Some((start, spiel)) = wo {
             report("laedt", &format!("zweite Sicht von {} wird geladen und abgeglichen", p.kanal));
-            match crate::duo::mischen(app, src, &p, start, spiel, x_oben).await {
+            match crate::duo::mischen(app, src, &p, start, spiel, x_oben, &zensur).await {
                 Ok(()) => duo = Some(p.kanal.clone()),
                 Err(e) => tracing::warn!("Zweite Sicht für {} ({}) nicht möglich, Video ohne: {e}", clip.id, p.kanal),
             }
@@ -720,6 +722,11 @@ async fn endkontrolle(
         neu.spoiler = bild.spoiler;
         // Thumbnail bleibt Sonnets (Opus ändert nur das Hochformat)
         neu.cover = bild.cover.clone();
+        // Abgedecktes bleibt; Opus darf weitere Bereiche nennen
+        let mut zs = bild.zensur.clone();
+        zs.extend(neu.zensur.iter().copied().filter(|z| !bild.zensur.contains(z)));
+        zs.truncate(crate::bild::ZENSUR_MAX);
+        neu.zensur = zs;
         if neu.plan.is_empty() {
             neu.plan = format!("von der Endkontrolle geändert: {}", u.grund.chars().take(200).collect::<String>());
         }

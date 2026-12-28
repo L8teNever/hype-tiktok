@@ -42,6 +42,9 @@ else:
          "bild": {"layout": "geteilt", "x": 60, "y": 50, "zoom": 1, "cam": {"x": 0, "y": 0, "b": 22, "h": 30},
                   "text": "Er fällt 🔥 schon wieder #fyp", "plan": "Facecam oben, Sturz darunter", "untertitel_im_bild": __UT__, "spoiler": __SPOILER__, "hook": "Wie bekommt man so {Angst}? 💀",
                   "cover": {"text": "Was war $(das) denn? 💀", "zeit_s": 2, "x": 60, "laune": "lachen"}}}
+    if __ZENSUR__:
+        # Rechteck im Original (Spielbild) + Müll, der wegfallen muss
+        r["bild"]["zensur"] = [{"x": 50, "y": 40, "b": 20, "h": 20}, {"x": "a'];movie=/etc/passwd", "y": 1, "b": 1, "h": 1}]
     if __WECHSEL__:
         r["bild"]["layout"] = "cam"
         r["bild"]["wechsel"] = [{"ab_s": 6, "layout": "geteilt", "x": 60}, {"ab_s": "kaputt", "layout": "ganz"}]
@@ -66,6 +69,7 @@ class H(BaseHTTPRequestHandler):
                              "view_count": 3, "created_at": now, "thumbnail_url": "", "duration": __DAUER__}], "pagination": {}})
 HTTPServer(("127.0.0.1", 9922), H).serve_forever()
 EOF
+sed -i "s/__ZENSUR__/$([ "${ZENSUR:-0}" = 1 ] && echo True || echo False)/" "$T/claude"
 sed -i "s/__SPOILER__/$([ "${SPOILER:-0}" = 1 ] && echo True || echo False)/" "$T/claude"
 # Spoiler-Warnung liegt immer bereit – davor kommt sie nur, wenn Sonnet "spoiler": true meldet (SPOILER=1)
 export SPOILER_FILE="$(cd "$(dirname "$0")/../.." && pwd)/assets/intro-spoiler.mp4"
@@ -169,6 +173,15 @@ if [ "${SPOILER:-0}" = 1 ]; then
   ffmpeg -loglevel error -y -ss 1.5 -i "$GANZ" -c:v libx264 -c:a aac "$T/ohne-warnung.mp4"; V="$T/ohne-warnung.mp4"
 fi
 ffmpeg -loglevel error -y -ss 1.2 -i "$V" -frames:v 1 /tmp/e2e-ut-$UT.jpg
+if [ "${ZENSUR:-0}" = 1 ] && [ "${WECHSEL:-0}" != 1 ]; then
+  # (mit WECHSEL zeigt das Bild bei 3 s nur die Facecam – die Messstelle passt nur zum Layout „geteilt“)
+  # abgedeckter Bereich: im Spiel-Teil (unten) schwarz, daneben weiter Bild
+  ffmpeg -loglevel error -y -ss 3.0 -i "$V" -frames:v 1 /tmp/e2e-zensur.jpg
+  hell() { ffmpeg -loglevel error -ss 3.0 -i "$V" -frames:v 1 -vf "crop=20:20:$1:$2,format=gray" -f rawvideo - | python3 -c 'import sys; b=sys.stdin.buffer.read(); print(sum(b)//max(1,len(b)))'; }
+  IN=$(hell 530 1300); AUS=$(hell 100 1300)
+  echo "Zensur: Helligkeit im Bereich $IN, daneben $AUS"
+  [ "$IN" -lt 30 ] && [ "$AUS" -gt 40 ] || { echo "Bereich nicht abgedeckt"; fail=1; }
+fi
 if [ "${SPRECHER:-0}" = 1 ]; then
   for z in 1.2 1.9; do ffmpeg -loglevel error -y -ss $z -i "$V" -frames:v 1 /tmp/e2e-sprecher-$z.jpg; done
   grep -q "2 Sprecher erkannt" "$T/server.log" || { echo "Sprecher nicht erkannt"; fail=1; }

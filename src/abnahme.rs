@@ -128,7 +128,9 @@ Dritter)? Dann ebenfalls \"verstoss\": true und im \"grund\" kurz, was gesagt wu
         .map(|v| format!("Einschätzung der Vorprüfung (Sonnet): {} (Score {}). Hook: {}", v.grund, v.score, v.tiktok_idee))
         .unwrap_or_default();
     let quelle_txt = if quelle {
-        "\n- quelle.jpg: 9 Bilder aus dem ORIGINAL-Clip (16:9) – darauf beziehen sich alle Koordinaten im Hochformat."
+        "\n- quelle.jpg: 9 Bilder aus dem ORIGINAL-Clip (16:9) – darauf beziehen sich alle Koordinaten im Hochformat. \
+Schwarze Rechtecke im fertigen Video sind absichtlich abgedeckte Bereiche (\"zensur\"); veröffentlicht wird nur das fertige Video – \
+was dort abgedeckt ist, zählt nicht als Verstoß. Ist im fertigen Video noch etwas zu sehen, das abgedeckt gehört, schlage ein \"bild\" mit \"zensur\" vor."
     } else {
         ""
     };

@@ -100,9 +100,29 @@ pub async fn aus_video(app: &App, clip: &crate::twitch::Clip, src: &Path, bild: 
         tracing::warn!("Cover für {}: kein Standbild: {e}", clip.id);
         return None;
     }
-    let ok = malen(app, &clip.id, &clip.broadcaster_name, &jpg, c).await;
+    let t = stelle(c.zeit_s, dauer);
+    let ok = match abgedeckt(app, &jpg, &bild.bei(t).zensur).await {
+        Some(b) => {
+            let ok = malen(app, &clip.id, &clip.broadcaster_name, &b, c).await;
+            if b != jpg {
+                let _ = tokio::fs::remove_file(&b).await;
+            }
+            ok
+        }
+        None => false,
+    };
     let _ = tokio::fs::remove_file(&jpg).await;
     ok.then(|| datei(app, &clip.id))
+}
+
+/// Standbild fürs Thumbnail mit abgedeckten Bereichen: ohne Bereiche das Bild selbst, mit Bereichen eine neue Datei daneben;
+/// None = Abdecken misslang → lieber kein Thumbnail als ein unzensiertes
+async fn abgedeckt(app: &App, jpg: &Path, zs: &[crate::bild::Zensur]) -> Option<PathBuf> {
+    if zs.is_empty() {
+        return Some(jpg.to_path_buf());
+    }
+    let nach = jpg.with_extension("z.jpg");
+    crate::bild::standbild_abdecken(app, jpg, &nach, zs).await.then_some(nach)
 }
 
 /// GET /api/hits/{id}/cover → das Cover als JPEG; gibt es noch keins, wird es aus dem Standbild der Clip-Mitte gemalt
@@ -115,11 +135,22 @@ pub async fn get(State(app): State<App>, UrlPath(id): UrlPath<String>) -> Respon
     if !ziel.is_file() {
         let hit = {
             let st = app.state.lock().unwrap();
-            st.hits.iter().find(|h| h.clip.id == id).map(|h| (h.clip.broadcaster_name.clone(), h.stage2.as_ref().and_then(|v| v.bild.as_ref()).and_then(|b| b.cover.clone())))
+            st.hits.iter().find(|h| h.clip.id == id).map(|h| {
+                let b = h.stage2.as_ref().and_then(|v| v.bild.as_ref());
+                (h.clip.broadcaster_name.clone(), b.and_then(|b| b.cover.clone()), b.map(|b| b.zensur_immer()).unwrap_or_default())
+            })
         };
-        let Some((kanal, Some(c))) = hit else { return (StatusCode::NOT_FOUND, "Kein Thumbnail").into_response() };
+        let Some((kanal, Some(c), zs)) = hit else { return (StatusCode::NOT_FOUND, "Kein Thumbnail").into_response() };
         let still = crate::bild::preview_dir(&app).join(format!("{sid}.src.jpg"));
-        if !still.is_file() || !malen(&app, &id, &kanal, &still, &c).await {
+        let bild = if still.is_file() { abgedeckt(&app, &still, &zs).await } else { None };
+        let ok = match &bild {
+            Some(b) => malen(&app, &id, &kanal, b, &c).await,
+            None => false,
+        };
+        if let Some(b) = bild.filter(|b| *b != still) {
+            let _ = tokio::fs::remove_file(&b).await;
+        }
+        if !ok {
             return (StatusCode::NOT_FOUND, "Kein Thumbnail").into_response();
         }
     }
