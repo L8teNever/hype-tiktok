@@ -80,10 +80,14 @@ pub fn parse_urteil(text: &str, darf_neu: bool) -> Urteil {
         return Urteil { grund: "Antwort von Opus unlesbar".into(), ..Default::default() };
     };
     let grund: String = v["grund"].as_str().unwrap_or("").chars().filter(|c| !c.is_control()).take(300).collect();
-    let posten = v["posten"] == Value::Bool(true);
-    let bild = if darf_neu && !posten && v["bild"].is_object() { crate::bild::parse(&json!({"bild": v["bild"]})) } else { None };
+    // Richtlinien-Verstoß schlägt alles: nie posten, auch kein neuer Versuch mit anderem Hochformat
+    let verstoss = v["verstoss"] == Value::Bool(true);
+    let posten = v["posten"] == Value::Bool(true) && !verstoss;
+    let bild = if darf_neu && !posten && !verstoss && v["bild"].is_object() { crate::bild::parse(&json!({"bild": v["bild"]})) } else { None };
     let lehre = v["lehre"].as_str().and_then(clean_lehre);
-    Urteil { posten, grund: if grund.trim().is_empty() { "ohne Begründung".into() } else { grund.trim().to_string() }, bild, lehre }
+    let grund = if grund.trim().is_empty() { "ohne Begründung".to_string() } else { grund.trim().to_string() };
+    let grund = if verstoss { format!("Richtlinien: {grund}") } else { grund };
+    Urteil { posten, grund, bild, lehre }
 }
 
 fn prompt(clip: &Clip, stage2: Option<&crate::pipeline::Verdict>, bild: &Bild, darf_neu: bool, aus_fest: bool, quelle: bool, lehren: &str) -> String {
@@ -124,11 +128,18 @@ Prüfe:\n1. Gut genug? Lohnt sich das als TikTok (Moment verständlich, unterhal
 2. Sieht es sauber aus? Nichts Wichtiges abgeschnitten (Köpfe, Gesicht, Spielgeschehen), kein Kanal-Hinweis/Untertitel über \
 eingeblendeter Schrift oder Gesichtern, unten steht absichtlich nur twitch.tv/<Kanal>, kein Clip-Titel (das ist kein Fehler), keine doppelten Untertitel (hat der Streamer eigene im Bild, \
 schlage dasselbe bild mit \"untertitel_im_bild\": true vor), keine großen schwarzen oder leeren Flächen, Facecam bei \"geteilt\" richtig getroffen, \
-Text lesbar und passend.\n\n\
+Text lesbar und passend.\n\
+3. Richtlinien: Geh JEDES Bild einzeln durch (auch Hintergrund, Chat, eingeblendete Fenster/Videos, Schrift) – ist irgendwo etwas \
+zu sehen, das gegen die Community-Richtlinien von TikTok oder YouTube verstößt? Dazu zählen: Nacktheit oder sexuelle Inhalte \
+(auch bei Spielfiguren/Avataren/Zeichnungen), echte Gewalt, Blut/Verletzungen echter Menschen oder Tiere, Selbstverletzung, \
+Hass-Symbole oder herabwürdigende Schrift, Drogenkonsum, Waffen in echter Bedrohung, gefährliche Mutproben, Minderjährige in \
+heiklen Situationen, sichtbare private Daten (Adresse, Telefonnummer, Ausweis, Bankdaten, private Nachrichten Dritter). \
+Übliche Spielgewalt und derbe Sprache zählen nicht. Bei einem Verstoß oder ernstem Verdacht: \"verstoss\": true, posten=false, \
+kein \"bild\", und im \"grund\" kurz was und in welchem Bild.\n\n\
 Ton: Du siehst nur Bilder, das Video hat aber Ton – die Zuschauer hören alles. Lehne NIE ab, nur weil der Clip ohne Ton \
 oder ohne Untertitel nicht verständlich wäre oder weil keine eigenen Untertitel im Bild sind (die fehlen manchmal absichtlich). \
 Lebt der Moment vom Gesagten, verlass dich auf die Einschätzung der Vorprüfung oben (die hat den Ton gehört).\n\n{neu}{lehren}\n\n\
-Antwortformat:\n{{\"posten\": true|false, \"grund\": \"1–2 Sätze, deutsch\", \"bild\": {{…}} (optional, siehe oben), \
+Antwortformat:\n{{\"posten\": true|false, \"grund\": \"1–2 Sätze, deutsch\", \"verstoss\": true (nur bei Punkt 3, sonst weglassen), \"bild\": {{…}} (optional, siehe oben), \
 \"lehre\": \"eine allgemeine, kurze Gestaltungsregel für künftige Videos, nur wenn du hier etwas Neues gelernt hast, sonst weglassen\"}}",
         serde_json::to_string_pretty(&info).unwrap_or_default(),
         serde_json::to_string(bild).unwrap_or_default(),
@@ -198,6 +209,10 @@ mod tests {
         for t in [r#"{"posten": "true"}"#, r#"{"posten": 1}"#, "kein json", r#"{"grund": "x"}"#] {
             assert!(!parse_urteil(t, true).posten, "{t}");
         }
+        // Verstoß: nie posten, kein neues Bild – auch wenn das Modell beides mitschickt
+        let v = parse_urteil(r#"{"posten": true, "verstoss": true, "grund": "Nacktheit in Bild 4", "bild": {"layout": "zoom", "zoom": 2}}"#, true);
+        assert!(!v.posten && v.bild.is_none() && v.grund == "Richtlinien: Nacktheit in Bild 4");
+        assert!(parse_urteil(r#"{"posten": true, "verstoss": "nein"}"#, true).posten);
         // neues Bild nur, wenn erlaubt und nicht posten
         let neu = r#"{"posten": false, "grund": "Cam falsch", "bild": {"layout": "zoom", "x": 50, "y": 40, "zoom": 2}}"#;
         assert_eq!(parse_urteil(neu, true).bild.unwrap().layout, crate::bild::Layout::Zoom);
