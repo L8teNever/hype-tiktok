@@ -26,7 +26,7 @@ const TEXT_ABSTAND: i64 = 24;
 /// Unterkante unserer Untertitel: eine Zeile ab TEXT_Y, bei jedem Layout gleich (mehr Zeilen wachsen nach oben ins Bild)
 const UT_UNTEN: i64 = TEXT_Y + 56;
 /// Oberkante des Marker-Untertitel-Streifens (520 px hoch, Schrift liegt in dessen Mitte) – Schrift endet etwa auf UT_UNTEN
-pub const MARKER_Y: i64 = 1040;
+pub const MARKER_Y: i64 = 1080;
 /// Bild (ganz/zoom/Ausschnitt) rückt nach oben, bis der Textblock darunter passt – aber nicht über diese Linie
 /// (oben blendet TikTok „Folge ich | Für dich“ ein). Passt es so nicht, liegt der Text unten im Bild.
 const OBEN_MIN: i64 = 160;

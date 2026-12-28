@@ -56,7 +56,7 @@
   Kein Kanal-Hinweis mehr im Video (`twitch.tv/<Kanal>` steht in der Beschreibung, Wunsch des Nutzers; `filter` baut kein `drawtext` mehr,
   auch bei der zweiten Sicht). Bei ganz/zoom/Ausschnitt rückt das Bild per `fg_y` nach oben, bis es über der Untertitel-Zeile (`TEXT_Y` 1424)
   endet (nie über `OBEN_MIN`; zu hohe Bilder liegen mittig). Untertitel stehen dort, wo früher der Kanal stand: Unterkante `UT_UNTEN` (1480,
-  `force_style=MarginV`), Marker-Streifen ab `MARKER_Y` 1040.
+  `force_style=MarginV`), Marker-Streifen ab `MARKER_Y` 1080.
   Vorschau `GET /api/hits/{id}/preview`: Standbild der Clip-Mitte (`work/vorschau/<id>.src.jpg`, sonst Twitch-Vorschaubild) → JPEG.
   Ganzes Video: `POST /api/hits/{id}/preview/video` startet `tiktok::fetch_and_render` (gleicher Weg wie der Upload, inkl. Schnitt)
   im Hintergrund (eins gleichzeitig, Status per GET), Ergebnis `work/vorschau/<id>.mp4` (max. 4, älteste weg), `GET .../preview.mp4` mit Range
@@ -82,7 +82,7 @@
   Aussehen (Einstellung `untertitel_stil`: `marker_rot` Standard / `marker_tuerkis` / `klassisch` = ASS wie oben): Marker = gemalte Schrift aus
   dem Paket des Nutzers (`scripts/marker/clip_untertitel.py` + `marker_stil.py`, im Image `/opt/hype/marker`, Aufruf `MARKER_CMD`, braucht pip
   `pillow`/`cairocffi` + `libcairo2`; Stil nie mit Schrift/ASS/drawtext nachbauen). Unser Zusatz im Skript: `--bild BxH --dauer --band` → nur der
-  durchsichtige Streifen 1080×520 als `.mov` (qtrle). `untertitel::marker` schreibt `Ton.woerter` als `worte.json` (gesäubert, zensiert: „F#%&“, die
+  durchsichtige Streifen 1080×520 als `.mov` (qtrle). Schriftgröße per `--groesse` (`MARKER_GROESSE` 80, klassisch ASS 60 – kleiner auf Wunsch des Nutzers). `untertitel::marker` schreibt `Ton.woerter` als `worte.json` (gesäubert, zensiert: „F#%&“, die
   Schrift kennt kein `*`), ein Lauf gleichzeitig (~1 s je Wort); `tiktok::Render.marker` legt den Streifen als LETZTEN Eingang per `overlay` ab
   `bild::MARKER_Y` über den Hauptteil (vor Warnung/Outro), ASS enthält dann nur noch den Hook. Fehler/kein Skript → klassische ASS-Untertitel.
   PC-Helfer kennt `ut.mov` erst ab der neuen exe (alte lehnt ab → Server rendert). Test: `MARKER=1 GROQ=gut scripts/test/e2e-untertitel.sh`.

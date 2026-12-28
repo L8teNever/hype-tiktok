@@ -9,6 +9,8 @@ use std::path::Path;
 
 /// höchstens so viele Wörter / Zeichen je Einblendung
 const WORTE_MAX: usize = 3;
+/// Schriftgröße der gemalten Untertitel (Skript-Standard 104 war dem Nutzer zu groß)
+const MARKER_GROESSE: &str = "80";
 const ZEICHEN_MAX: usize = 22;
 /// Einblendung höchstens so lange; Pause dazwischen → neue Einblendung
 const DAUER_MAX: f64 = 2.5;
@@ -182,7 +184,7 @@ pub fn ass(einbl: &[Einbl], hook: &str, geteilt: bool) -> String {
     let mut s = format!(
         "[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\nWrapStyle: 0\nScaledBorderAndShadow: yes\n\n\
 [V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
-Style: U,DejaVu Sans,74,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,6,2,2,60,60,{},1\n\
+Style: U,DejaVu Sans,60,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,6,2,2,60,60,{},1\n\
 Style: H,DejaVu Sans,66,&H00000000,&H00000000,&H00FFFFFF,&H00FFFFFF,-1,0,0,0,100,100,0,0,3,14,0,5,90,90,0,1\n\n\
 [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
         1920 - UNTERKANTE
@@ -428,6 +430,7 @@ pub async fn marker(app: &App, woerter: &[Wort], tuerkis: bool, mov: &Path) -> b
         .arg(mov)
         .args(["--bild", "1080x1920", "--fps", "30", "--band", "--farbe", if tuerkis { "tuerkis" } else { "rot" }])
         .args(["--dauer", &format!("{:.2}", (ende + 1.0).clamp(1.0, 180.0))])
+        .args(["--groesse", MARKER_GROESSE])
         .stdout(std::process::Stdio::null());
     // malen kostet CPU (etwa 1 s je Wort, ein Kern) → nur eins gleichzeitig; Zeitlimit wächst mit der Wortzahl
     let limit = (60 + 4 * woerter.len().min(MARKER_WORTE_MAX) as u64).min(900);
