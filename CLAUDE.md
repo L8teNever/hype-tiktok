@@ -235,8 +235,16 @@
   `http://10.7.0.1:8464` (Cloudflare-WARP-Route, ohne Access). Test: `HELFER=1|weg scripts/test/e2e-untertitel.sh`
   (braucht `cargo build` in `helfer/`). Windows-Build lokal: `cargo build --release --target x86_64-pc-windows-gnu` (mingw).
 - YouTube Shorts (`youtube_web.rs`, Skript `scripts/youtube-web.mjs`, Aufruf `YOUTUBE_WEB_CMD`): Browser-Modus wie bei TikTok (inoffiziell,
-  eigener Clip-Kanal, Login per Cookie-Export von youtube.com als JSON/cookies.txt, Profil `/data/youtube-web-profil`, über dasselbe VPN,
-  ohne Sonnet-Hilfe). Nach jedem direkten TikTok-Post (`hochlader`, Status `gepostet*`) kopiert `einreihen` das fertige Video nach
+  eigener Clip-Kanal, Profil `/data/youtube-web-profil`, über dasselbe VPN, ohne Sonnet-Hilfe). Login über das Anmelde-Fenster (Cookie-Export
+  von youtube.com als JSON/cookies.txt nur noch als eingeklappter Rückfall): Skript-Befehl `fenster <profil> <bild.jpg> <b> <h>` öffnet das
+  Profil sichtbar unter xvfb, schreibt alle ~450 ms ein JPEG der Seite und liest Eingaben als JSON-Zeilen von stdin (`klick`/`text`/`taste`/
+  `rad`/`zurueck`/`neu`/`ende`). Backend (`fenster_auf`/`fenster_lauf`) hält den Prozess und die Sperre `LAUF` (kein Upload gleichzeitig, sonst
+  409), `eingabe_zeile` lässt nur bekannte Befehle, geklemmte Zahlen und Tasten aus `TASTEN` durch; Ende nach `FENSTER_RUHE_S` (600 s) ohne
+  Eingabe bzw. `FENSTER_MAX_S` (1800 s). API `/api/youtube/web/fenster` (GET Stand, POST öffnen), `.../eingabe`, `.../bild`, `.../zu`
+  („Fertig“: meldet das Skript `angemeldet`, gilt der Kanal als verbunden). Seite `#/youtube-anmelden` (Overlay `#ytf`, `openYtf` in app.js),
+  Kurzadresse `/youtube`. Was der Nutzer dort tippt (Passwort, Codes), geht nur über stdin ans Skript – nie loggen, speichern oder
+  zurückgeben (das Skript schluckt dabei alle Fehlertexte). Ob Google die Anmeldung in diesem Browser zulässt, ist ungeprüft (die echte
+  Anmeldeseite lädt). Test: `YT_FENSTER=1 scripts/test/e2e-youtube.sh`. Nach jedem direkten TikTok-Post (`hochlader`, Status `gepostet*`) kopiert `einreihen` das fertige Video nach
   `work/youtube/<id>.mp4` + `.json` (Titel ≤ 100 Zeichen, Beschreibung + Hashtags + `#shorts`); ein eigener Worker lädt nacheinander hoch –
   TikTok wartet nie darauf. Zustand und Einstellungen (auto/privat/max_day 1–100, Posts 7 Tage, letzter Fehler) in `/data/youtube-web.json`
   (0600), nicht in `state.json`; API `/api/youtube/web*`. `GET /api/youtube/web` liefert auch `posts`/`wartet` je Clip-ID →

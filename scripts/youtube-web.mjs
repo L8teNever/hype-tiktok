@@ -6,6 +6,10 @@
 //   node youtube-web.mjs upload <auftrag.json> <profil-ordner> <screenshot.png>
 //      auftrag.json: {"video": "...mp4", "titel": "Text", "text": "Beschreibung", "privat": true}
 //   node youtube-web.mjs stats  <profil-ordner> <screenshot.png>   (nur lesen: Aufrufe und Einschränkungen je Short)
+//   node youtube-web.mjs fenster <profil-ordner> <bild.jpg> <breite> <hoehe>
+//      Anmelde-Fenster: der Nutzer bedient den Browser über die Weboberfläche und meldet sich selbst bei Google an.
+//      Befehle zeilenweise auf stdin ({"t": "klick"|"text"|"taste"|"rad"|"zurueck"|"neu"|"ende", …}), das Bild der Seite
+//      landet laufend in <bild.jpg>, Zwischenstand als {"stand": {"angemeldet": bool}}. Eingaben (Passwort!) nie ausgeben.
 //
 // Ausgabe: genau eine JSON-Zeile auf stdout ({"ok": true, ...} oder {"ok": false, "code": "...", "fehler": "..."}).
 // YT_HEADLESS=1 → ohne Bildschirm (Tests); sonst sichtbares Fenster, im Container unter xvfb-run.
@@ -15,6 +19,7 @@
 
 import { chromium } from "playwright";
 import fs from "node:fs/promises";
+import readline from "node:readline";
 
 const ECHT = "https://studio.youtube.com";
 const BASE = (process.env.YT_BASE_URL || ECHT).replace(/\/$/, "");
@@ -33,12 +38,14 @@ function out(o) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function openProfile(profile) {
+async function openProfile(profile, fenster) {
   return chromium.launchPersistentContext(profile, {
     headless: process.env.YT_HEADLESS === "1",
     locale: "en-US",
     timezoneId: "Europe/Berlin",
-    viewport: { width: 1366, height: 900 },
+    viewport: fenster || { width: 1366, height: 900 },
+    // Anmelde-Fenster: ohne den Automations-Schalter, sonst lehnt Google die Anmeldung eher ab
+    ...(fenster ? { ignoreDefaultArgs: ["--enable-automation"] } : {}),
     // YT_PROXY (socks5://127.0.0.1:…) = WireGuard-Tunnel nach Hause; WebRTC darf dann nicht am Proxy vorbei
     ...(process.env.YT_PROXY ? { proxy: { server: process.env.YT_PROXY } } : {}),
     args: [
@@ -501,6 +508,59 @@ async function stats(profile, shot) {
   }
 }
 
+// ---------- Anmelde-Fenster ----------
+
+const TASTEN = ["Enter", "Backspace", "Tab", "Escape", "Delete", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Space"];
+const klemme = (v, min, max, sonst) => (Number.isFinite(Number(v)) ? Math.min(max, Math.max(min, Math.round(Number(v)))) : sonst);
+
+async function fenster(profile, bild, b, h) {
+  const ctx = await openProfile(profile, { width: klemme(b, 360, 1366, 1100), height: klemme(h, 480, 1000, 760) });
+  let page = ctx.pages()[0] || (await ctx.newPage());
+  // Google öffnet manches in einem neuen Tab → immer der neueste zählt
+  ctx.on("page", (p) => {
+    page = p;
+    p.on("close", () => { const rest = ctx.pages(); if (rest.length) page = rest[rest.length - 1]; });
+  });
+  const start = TEST ? `${BASE}/upload` : ECHT;
+  const drin = () => !abgemeldet(page) && (TEST ? /\/upload/.test(page.url()) : /^https:\/\/studio\.youtube\.com\//.test(page.url()));
+  await page.goto(start, { waitUntil: "domcontentloaded", timeout: 60000 }).catch(() => {});
+  let ende = false;
+  let letzter = null;
+  const bilder = (async () => {
+    while (!ende) {
+      try {
+        const buf = await page.screenshot({ type: "jpeg", quality: 55, timeout: 5000 });
+        await fs.writeFile(bild + ".tmp", buf, { mode: 0o600 });
+        await fs.rename(bild + ".tmp", bild);
+      } catch { /* Seite lädt gerade */ }
+      const s = drin();
+      if (s !== letzter) { letzter = s; out({ stand: { angemeldet: s } }); }
+      await sleep(450);
+    }
+  })();
+  for await (const zeile of readline.createInterface({ input: process.stdin })) {
+    let k;
+    try { k = JSON.parse(zeile); } catch { continue; }
+    if (!k || k.t === "ende") break;
+    // Fehler hier nie ausgeben: in den Befehlen steht, was der Nutzer tippt
+    try {
+      if (k.t === "klick") await page.mouse.click(klemme(k.x, 0, 2000, 0), klemme(k.y, 0, 2000, 0));
+      else if (k.t === "text") await page.keyboard.type(String(k.s || "").slice(0, 300), { delay: 25 });
+      else if (k.t === "taste" && TASTEN.includes(k.k)) await page.keyboard.press(k.k);
+      else if (k.t === "rad") await page.mouse.wheel(0, klemme(k.dy, -2000, 2000, 0));
+      else if (k.t === "zurueck") await page.goBack({ timeout: 15000 });
+      else if (k.t === "neu") await page.goto(start, { waitUntil: "domcontentloaded", timeout: 60000 });
+    } catch { /* weiter */ }
+  }
+  ende = true;
+  await bilder;
+  const ok = drin();
+  const user = ok ? await kanal(page) : "";
+  await ctx.close().catch(() => {});
+  await fs.rm(bild, { force: true }).catch(() => {});
+  return { ok: true, angemeldet: ok, user };
+}
+
 // ---------- Start ----------
 
 const [cmd, a, b, c] = process.argv.slice(2);
@@ -509,7 +569,8 @@ try {
   if (cmd === "login" && a && b && c) res = await login(a, b, c);
   else if (cmd === "upload" && a && b && c) res = await upload(a, b, c);
   else if (cmd === "stats" && a && b) res = await stats(a, b);
-  else throw new Fehler("aufruf", "Aufruf: login <cookie-datei> <profil> <shot> | upload <auftrag.json> <profil> <shot> | stats <profil> <shot>");
+  else if (cmd === "fenster" && a && b) res = await fenster(a, b, c, process.argv[6]);
+  else throw new Fehler("aufruf", "Aufruf: login <cookie-datei> <profil> <shot> | upload <auftrag.json> <profil> <shot> | stats <profil> <shot> | fenster <profil> <bild> <b> <h>");
   out(res);
   process.exit(0);
 } catch (e) {

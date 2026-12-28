@@ -76,7 +76,22 @@ http.createServer((req, res) => {
     req.on("data", (c) => (b += c));
     return req.on("end", () => { try { log.push(JSON.parse(b)); } catch { /* egal */ } res.end("ok"); });
   }
-  if (url.pathname === "/login") return res.end("<h1>Sign in</h1>");
+  // Anmeldeseite (für das Anmelde-Fenster): Passwort „richtig“ setzt die Sitzung
+  if (url.pathname === "/login" && req.method === "POST") {
+    let b = "";
+    req.on("data", (c) => (b += c));
+    return req.on("end", () => {
+      const gut = new URLSearchParams(b).get("pw") === "richtig";
+      res.writeHead(302, gut ? { location: "/upload", "set-cookie": "SID=gut; Path=/; Max-Age=86400" } : { location: "/login" });
+      res.end();
+    });
+  }
+  if (url.pathname === "/login") {
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    return res.end(`<html><body style="margin:0;font:20px sans-serif"><h1>Sign in</h1>
+      <form method="post" action="/login"><input name="pw" type="password" autofocus style="display:block;width:300px;height:60px;font-size:20px">
+      <button style="display:block;width:300px;height:60px;margin-top:20px">Next</button></form></body></html>`);
+  }
   // Inhalts-Liste (Statistik)
   if (url.pathname === "/videos") {
     if (!/(^|;\s*)SID=gut(;|$)/.test(req.headers.cookie || "")) { res.writeHead(302, { location: "/login" }); return res.end(); }

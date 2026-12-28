@@ -639,7 +639,8 @@ function renderYoutube(y) {
     if (y.fehler) info.classList.add("bad");
   }
   $("yt-form").classList.toggle("hidden", y.connected);
-  $("yt-connect").classList.toggle("hidden", y.connected);
+  $("yt-anmelden").textContent = y.connected ? "Neu anmelden" : "Bei YouTube anmelden";
+  $("yt-anmelden").classList.toggle("ghost", !!y.connected);
   $("yt-logout").classList.toggle("hidden", !y.connected);
   $("yt-shot").classList.toggle("hidden", !y.screenshot);
   $("yt-auto").checked = !!y.auto;
@@ -681,9 +682,104 @@ $("yt-connect").onclick = async () => {
     alert("Verbinden fehlgeschlagen: " + err.message);
     refreshYoutube();
   } finally {
-    b.disabled = false; b.textContent = "Verbinden";
+    b.disabled = false; b.textContent = "Mit Cookies verbinden";
   }
 };
+
+// ---------- YouTube-Anmeldung im Browser auf dem Server (#/youtube-anmelden) ----------
+// Wir zeigen nur das Bild der Seite und schicken Klicks/Tasten; Eingaben werden hier nirgends gemerkt.
+const ytf = { offen: false, lauf: 0, kette: Promise.resolve(), url: "" };
+$("yt-anmelden").onclick = () => go("#/youtube-anmelden");
+$("ytf-fertig").onclick = () => leave();
+
+function ytfSenden(e) {
+  ytf.kette = ytf.kette.then(() => api("/youtube/web/fenster/eingabe", { method: "POST", body: e })).catch(() => {});
+}
+
+async function openYtf() {
+  if (ytf.offen) return;
+  ytf.offen = true;
+  const lauf = ++ytf.lauf;
+  $("ytf").classList.remove("hidden");
+  $("ytf-info").textContent = "Starte den Browser …";
+  $("ytf-info").classList.remove("ok", "bad");
+  $("ytf-bild").removeAttribute("src");
+  try {
+    await api("/youtube/web/fenster", { method: "POST", body: {
+      b: Math.round(Math.min(window.innerWidth - 24, 1100)), h: Math.round(Math.min(window.innerHeight - 300, 900)) } });
+  } catch (err) {
+    if (lauf !== ytf.lauf) return;
+    alert("Anmelde-Fenster: " + err.message);
+    ytf.offen = false;
+    $("ytf").classList.add("hidden");
+    return leave();
+  }
+  let runde = 0;
+  while (ytf.offen && lauf === ytf.lauf) {
+    try {
+      const r = await fetch("/api/youtube/web/fenster/bild?t=" + Date.now());
+      if (r.ok) {
+        const url = URL.createObjectURL(await r.blob());
+        $("ytf-bild").src = url;
+        if (ytf.url) URL.revokeObjectURL(ytf.url);
+        ytf.url = url;
+      }
+    } catch { /* nächste Runde */ }
+    if (runde++ % 3 === 0) {
+      const st = await api("/youtube/web/fenster").catch(() => null);
+      if (!ytf.offen || lauf !== ytf.lauf) break;
+      if (st && !st.offen) { leave(); break; } // von selbst zugegangen (Zeit abgelaufen)
+      if (st) {
+        const info = $("ytf-info");
+        info.textContent = st.angemeldet ? "Angemeldet. Tippe auf „Fertig“, dann übernimmt der Server die Sitzung." : "Melde dich im Bild mit dem Google-Konto deines Clip-Kanals an.";
+        info.classList.toggle("ok", !!st.angemeldet);
+      }
+    }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+}
+
+async function closeYtf() {
+  if (!ytf.offen) return;
+  ytf.offen = false;
+  ytf.lauf++;
+  $("ytf").classList.add("hidden");
+  $("ytf-text").value = "";
+  $("yt-info").textContent = "Übernehme die Sitzung …";
+  try { renderYoutube(await api("/youtube/web/fenster/zu", { method: "POST" })); } catch { refreshYoutube(); }
+}
+
+$("ytf-bild").onclick = (ev) => {
+  const img = $("ytf-bild"), r = img.getBoundingClientRect();
+  if (!img.naturalWidth || !r.width) return;
+  ytfSenden({ t: "klick", x: (ev.clientX - r.left) * img.naturalWidth / r.width, y: (ev.clientY - r.top) * img.naturalHeight / r.height });
+  if (window.matchMedia("(pointer: fine)").matches) $("ytf-rahmen").focus();
+};
+$("ytf-form").onsubmit = (ev) => {
+  ev.preventDefault();
+  const f = $("ytf-text");
+  if (f.value) ytfSenden({ t: "text", s: f.value });
+  f.value = "";
+};
+$("ytf").addEventListener("click", (ev) => {
+  const b = ev.target.closest("[data-taste],[data-rad],[data-befehl]");
+  if (!b) return;
+  if (b.dataset.taste) ytfSenden({ t: "taste", k: b.dataset.taste });
+  else if (b.dataset.rad) ytfSenden({ t: "rad", dy: Number(b.dataset.rad) });
+  else ytfSenden({ t: b.dataset.befehl });
+});
+$("ytf-geheim").onchange = () => { $("ytf-text").type = $("ytf-geheim").checked ? "password" : "text"; };
+// Am PC: nach einem Klick ins Bild gehen Tasten direkt an den Browser
+const YTF_TASTEN = ["Enter", "Backspace", "Tab", "Escape", "Delete", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"];
+$("ytf-rahmen").addEventListener("keydown", (ev) => {
+  if (ev.ctrlKey || ev.metaKey) return;
+  if (ev.key === " ") ytfSenden({ t: "taste", k: "Space" });
+  else if (ev.key.length === 1) ytfSenden({ t: "text", s: ev.key });
+  else if (YTF_TASTEN.includes(ev.key)) ytfSenden({ t: "taste", k: ev.key });
+  else return;
+  ev.preventDefault();
+});
+$("ytf-rahmen").addEventListener("wheel", (ev) => { ev.preventDefault(); ytfSenden({ t: "rad", dy: ev.deltaY }); }, { passive: false });
 
 $("yt-logout").onclick = async () => {
   if (!confirm("YouTube trennen? Wartende Shorts werden verworfen.")) return;
@@ -1120,8 +1216,11 @@ function route() {
   const loginOpen = !$("login").classList.contains("hidden");
   if (page === "claude") { if (!loginOpen) openLogin(); }
   else if (loginOpen) hideLogin();
+  // YouTube-Anmeldung (Browser auf dem Server)
+  if (page === "youtube-anmelden") openYtf();
+  else closeYtf();
   // unbekannte/leere Adresse → aktuelle Seite eintragen (ohne neuen Verlaufseintrag)
-  if (!TABS[page] && page !== "vorschau" && page !== "claude") history.replaceState(null, "", "#/" + TAB_SLUG[state.tab]);
+  if (!TABS[page] && page !== "vorschau" && page !== "claude" && page !== "youtube-anmelden") history.replaceState(null, "", "#/" + TAB_SLUG[state.tab]);
 }
 
 document.querySelectorAll(".tabs button").forEach((b) => {

@@ -145,7 +145,8 @@ fn sicher(id: &str) -> String {
 }
 
 /// Skript starten, letzte JSON-Zeile von stdout auswerten
-async fn run_script(app: &App, args: &[&FsPath], timeout_s: u64) -> anyhow::Result<Value> {
+/// Aufruf des Browser-Skripts (ohne Argumente), immer in eigener Prozessgruppe und durch das VPN
+async fn befehl(app: &App) -> anyhow::Result<tokio::process::Command> {
     let mut parts = app.cfg.youtube_web_cmd.split_whitespace();
     let prog = parts.next().ok_or_else(|| anyhow::anyhow!("YOUTUBE_WEB_CMD ist leer"))?;
     // VPN eingetragen → nur durch den Tunnel, sonst abbrechen (nie direkt vom Server aus)
@@ -155,10 +156,16 @@ async fn run_script(app: &App, args: &[&FsPath], timeout_s: u64) -> anyhow::Resu
         Some(p) => cmd.env("YT_PROXY", p),
         None => cmd.env_remove("YT_PROXY"),
     };
-    cmd.args(parts).args(args.iter().map(|p| p.as_os_str()));
-    cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).kill_on_drop(true);
+    cmd.args(parts).kill_on_drop(true);
     #[cfg(unix)]
     cmd.process_group(0);
+    Ok(cmd)
+}
+
+async fn run_script(app: &App, args: &[&FsPath], timeout_s: u64) -> anyhow::Result<Value> {
+    let mut cmd = befehl(app).await?;
+    cmd.args(args.iter().map(|p| p.as_os_str()));
+    cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
     let child = cmd.spawn().map_err(|e| anyhow::anyhow!("YouTube-Browser nicht startbar: {e}"))?;
     let mut gruppe = Gruppe(if cfg!(unix) { child.id() } else { None });
     let o = tokio::time::timeout(Duration::from_secs(timeout_s), child.wait_with_output())
@@ -456,6 +463,7 @@ pub async fn logout(State(app): State<App>) -> Json<Value> {
     };
     trennen(&app);
     ABBRUCH.notify_waiters();
+    fenster_senden(STOPP);
     let _guard = LAUF.lock().await;
     trennen(&app);
     let _ = tokio::fs::remove_dir_all(profile_dir(&app)).await;
@@ -573,6 +581,221 @@ pub async fn settings(State(app): State<App>, Json(body): Json<SettingsBody>) ->
     Json(status_json(&app))
 }
 
+// ---------- Anmelde-Fenster ----------
+// Der Nutzer meldet sich selbst bei Google an: das Skript hält den Browser mit dem Profil offen, die Weboberfläche zeigt
+// das Bild der Seite und schickt Klicks/Tasten. Was er tippt (Passwort!), geht nur über stdin ans Skript – nie loggen,
+// nie speichern, nie zurückgeben. Solange das Fenster offen ist, hält es `LAUF` (kein Upload gleichzeitig im selben Profil).
+
+/// ohne Eingabe schließt sich das Fenster nach dieser Zeit von selbst
+const FENSTER_RUHE_S: u64 = 600;
+/// längste Dauer insgesamt
+const FENSTER_MAX_S: u64 = 1800;
+/// so lange darf das Skript nach „ende“ zum Speichern der Sitzung brauchen
+const FENSTER_ENDE_S: u64 = 40;
+const ENDE: &str = r#"{"t":"ende"}"#;
+/// kein Befehl fürs Skript: sofort abräumen (Trennen)
+const STOPP: &str = "stopp";
+const TASTEN: [&str; 10] = ["Enter", "Backspace", "Tab", "Escape", "Delete", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Space"];
+
+struct Fenster {
+    tx: tokio::sync::mpsc::Sender<String>,
+    angemeldet: bool,
+}
+static FENSTER: std::sync::Mutex<Option<Fenster>> = std::sync::Mutex::new(None);
+
+fn fenster_bild(app: &App) -> PathBuf {
+    app.cfg.work_dir().join("youtube-fenster.jpg")
+}
+
+fn fenster_json() -> Value {
+    let f = FENSTER.lock().unwrap();
+    json!({"offen": f.is_some(), "angemeldet": f.as_ref().is_some_and(|f| f.angemeldet)})
+}
+
+fn fenster_senden(zeile: &str) -> bool {
+    let tx = FENSTER.lock().unwrap().as_ref().map(|f| f.tx.clone());
+    tx.is_some_and(|tx| tx.try_send(zeile.to_string()).is_ok())
+}
+
+/// GET /api/youtube/web/fenster
+pub async fn fenster_status() -> Json<Value> {
+    Json(fenster_json())
+}
+
+#[derive(Deserialize)]
+pub struct FensterBody {
+    #[serde(default)]
+    b: u32,
+    #[serde(default)]
+    h: u32,
+}
+
+/// POST /api/youtube/web/fenster – Anmelde-Fenster öffnen (Größe passend zum Gerät des Nutzers)
+pub async fn fenster_auf(State(app): State<App>, Json(body): Json<FensterBody>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let err = |c: StatusCode, m: String| (c, Json(json!({"error": m})));
+    if FENSTER.lock().unwrap().is_some() {
+        return Ok(Json(fenster_json()));
+    }
+    let guard = LAUF
+        .try_lock()
+        .map_err(|_| err(StatusCode::CONFLICT, "Der YouTube-Browser arbeitet gerade (Upload oder Statistik) – bitte gleich noch einmal versuchen.".into()))?;
+    let _ = std::fs::create_dir_all(app.cfg.work_dir());
+    let bild = fenster_bild(&app);
+    let _ = std::fs::remove_file(&bild);
+    let mut cmd = befehl(&app).await.map_err(|e| err(StatusCode::BAD_REQUEST, format!("{e:#}")))?;
+    cmd.arg("fenster").arg(profile_dir(&app)).arg(&bild);
+    cmd.arg(body.b.clamp(360, 1366).to_string()).arg(body.h.clamp(480, 1000).to_string());
+    cmd.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
+    let child = cmd.spawn().map_err(|e| err(StatusCode::BAD_REQUEST, format!("YouTube-Browser nicht startbar: {e}")))?;
+    let (tx, rx) = tokio::sync::mpsc::channel(64);
+    *FENSTER.lock().unwrap() = Some(Fenster { tx, angemeldet: false });
+    tokio::spawn(fenster_lauf(app, child, rx, guard));
+    Ok(Json(fenster_json()))
+}
+
+async fn fenster_lauf(app: App, mut child: tokio::process::Child, mut rx: tokio::sync::mpsc::Receiver<String>, _guard: tokio::sync::MutexGuard<'static, ()>) {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+    use tokio::time::Instant;
+    let mut gruppe = Gruppe(if cfg!(unix) { child.id() } else { None });
+    let mut stdin = child.stdin.take();
+    let mut ergebnis: Option<Value> = None;
+    if let Some(stdout) = child.stdout.take() {
+        let mut zeilen = tokio::io::BufReader::new(stdout).lines();
+        let spaetestens = Instant::now() + Duration::from_secs(FENSTER_MAX_S);
+        let mut frist = Instant::now() + Duration::from_secs(FENSTER_RUHE_S);
+        let mut schluss = false;
+        loop {
+            let mut senden: Option<String> = None;
+            tokio::select! {
+                z = zeilen.next_line() => match z {
+                    Ok(Some(l)) => {
+                        let Ok(v) = serde_json::from_str::<Value>(l.trim()) else { continue };
+                        if let Some(a) = v["stand"]["angemeldet"].as_bool() {
+                            if let Some(f) = FENSTER.lock().unwrap().as_mut() {
+                                f.angemeldet = a;
+                            }
+                        } else if v.get("ok").is_some() {
+                            ergebnis = Some(v);
+                        }
+                    }
+                    _ => break,
+                },
+                e = rx.recv(), if !schluss => match e {
+                    Some(e) if e == STOPP => break,
+                    Some(e) => senden = Some(e),
+                    None => break,
+                },
+                _ = tokio::time::sleep_until(frist.min(spaetestens)), if !schluss => senden = Some(ENDE.into()),
+                _ = tokio::time::sleep_until(frist), if schluss => break,
+            }
+            if let Some(e) = senden {
+                if e == ENDE {
+                    schluss = true;
+                    frist = Instant::now() + Duration::from_secs(FENSTER_ENDE_S);
+                } else {
+                    frist = Instant::now() + Duration::from_secs(FENSTER_RUHE_S);
+                }
+                let ok = match stdin.as_mut() {
+                    Some(s) => s.write_all(format!("{e}\n").as_bytes()).await.is_ok() && s.flush().await.is_ok(),
+                    None => false,
+                };
+                if !ok {
+                    break;
+                }
+            }
+        }
+    }
+    drop(stdin);
+    if ergebnis.is_some() && tokio::time::timeout(Duration::from_secs(10), child.wait()).await.is_ok() {
+        gruppe.0 = None;
+    }
+    drop(gruppe);
+    let _ = std::fs::remove_file(fenster_bild(&app));
+    if let Some(v) = ergebnis.filter(|v| v["angemeldet"].as_bool() == Some(true)) {
+        let user: String = v["user"].as_str().unwrap_or("").chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').take(40).collect();
+        aendern(&app, |s| {
+            s.verbunden = true;
+            s.user = user.clone();
+            s.at = now_unix();
+            s.fehler.clear();
+        });
+        WECKER.notify_one();
+        tracing::info!("YouTube-Browser verbunden über das Anmelde-Fenster ({})", if user.is_empty() { "?" } else { &user });
+    }
+    *FENSTER.lock().unwrap() = None;
+}
+
+#[derive(Deserialize)]
+pub struct Eingabe {
+    #[serde(default)]
+    t: String,
+    #[serde(default)]
+    x: f64,
+    #[serde(default)]
+    y: f64,
+    #[serde(default)]
+    dy: f64,
+    #[serde(default)]
+    s: String,
+    #[serde(default)]
+    k: String,
+}
+
+/// Eingabe des Nutzers → Befehlszeile fürs Skript; nur bekannte Befehle mit geprüften Werten
+fn eingabe_zeile(e: &Eingabe) -> Option<String> {
+    let v = match e.t.as_str() {
+        "klick" => json!({"t": "klick", "x": e.x.clamp(0.0, 2000.0).round(), "y": e.y.clamp(0.0, 2000.0).round()}),
+        "rad" => json!({"t": "rad", "dy": e.dy.clamp(-2000.0, 2000.0).round()}),
+        "text" => {
+            let s: String = e.s.chars().filter(|c| !c.is_control()).take(300).collect();
+            if s.is_empty() {
+                return None;
+            }
+            json!({"t": "text", "s": s})
+        }
+        "taste" if TASTEN.contains(&e.k.as_str()) => json!({"t": "taste", "k": e.k}),
+        "zurueck" => json!({"t": "zurueck"}),
+        "neu" => json!({"t": "neu"}),
+        _ => return None,
+    };
+    Some(v.to_string())
+}
+
+/// POST /api/youtube/web/fenster/eingabe – Klick, Text, Taste … ans offene Fenster
+pub async fn fenster_eingabe(Json(e): Json<Eingabe>) -> (StatusCode, Json<Value>) {
+    let Some(zeile) = eingabe_zeile(&e) else {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": "unbekannte Eingabe"})));
+    };
+    if fenster_senden(&zeile) {
+        (StatusCode::OK, Json(json!({})))
+    } else {
+        (StatusCode::CONFLICT, Json(json!({"error": "Das Anmelde-Fenster ist nicht (mehr) offen."})))
+    }
+}
+
+/// GET /api/youtube/web/fenster/bild – aktuelles Bild der Seite (nur solange das Fenster offen ist)
+pub async fn fenster_bild_get(State(app): State<App>) -> Response {
+    if FENSTER.lock().unwrap().is_none() {
+        return (StatusCode::NOT_FOUND, "kein Fenster offen").into_response();
+    }
+    match tokio::fs::read(fenster_bild(&app)).await {
+        Ok(b) => ([(header::CONTENT_TYPE, "image/jpeg"), (header::CACHE_CONTROL, "no-store")], b).into_response(),
+        Err(_) => (StatusCode::NOT_FOUND, "noch kein Bild").into_response(),
+    }
+}
+
+/// POST /api/youtube/web/fenster/zu – Fenster schließen; das Skript prüft dabei, ob die Anmeldung geklappt hat
+pub async fn fenster_zu(State(app): State<App>) -> Json<Value> {
+    fenster_senden(ENDE);
+    for _ in 0..(FENSTER_ENDE_S + 15) * 5 {
+        if FENSTER.lock().unwrap().is_none() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    Json(status_json(&app))
+}
+
 /// GET /api/youtube/web/screenshot – was der Browser zuletzt gesehen hat
 pub async fn screenshot(State(app): State<App>) -> Response {
     match tokio::fs::read(shot_file(&app)).await {
@@ -594,5 +817,17 @@ mod tests {
         let (titel, _) = texte(&clip, &"lang ".repeat(60));
         assert_eq!(titel.chars().count(), 98);
         assert_eq!(sicher("Ab-1_2/../x"), "Ab-1_2x");
+    }
+
+    #[test]
+    fn fenster_eingaben() {
+        let e = |t: &str, s: &str, k: &str| Eingabe { t: t.into(), x: 99999.0, y: -5.0, dy: 0.0, s: s.into(), k: k.into() };
+        assert_eq!(eingabe_zeile(&e("klick", "", "")).unwrap(), r#"{"t":"klick","x":2000.0,"y":0.0}"#);
+        assert_eq!(eingabe_zeile(&e("text", "ab\nc\"}", "")).unwrap(), r#"{"s":"abc\"}","t":"text"}"#);
+        assert!(eingabe_zeile(&e("text", "\n", "")).is_none());
+        assert!(eingabe_zeile(&e("taste", "", "Enter")).is_some());
+        assert!(eingabe_zeile(&e("taste", "", "F12")).is_none());
+        assert!(eingabe_zeile(&e("ende", "", "")).is_none());
+        assert!(eingabe_zeile(&e("stopp", "", "")).is_none());
     }
 }

@@ -35,7 +35,24 @@ Y=http://127.0.0.1:18080/api/youtube/web
 J='content-type: application/json'
 echo "--- YT Login ohne Sitzung"; curl -s -XPOST $Y/login -H "$J" -d '{"cookie":"[{\"name\":\"PREF\",\"value\":\"GEHEIM123geheim\",\"domain\":\".youtube.com\"}]"}'; echo
 echo "--- YT Login falsch"; curl -s -XPOST $Y/login -H "$J" -d '{"cookie":"SID=falschfalschfalsch; HSID=x"}'; echo
+if [ "${YT_FENSTER:-}" = 1 ]; then
+  # Anmelde-Fenster statt Cookies: öffnen, falsches und richtiges Passwort tippen, schließen
+  E() { curl -s -o /dev/null -w '%{http_code} ' -XPOST $Y/fenster/eingabe -H "$J" -d "$1"; }
+  echo "--- YT Fenster auf: $(curl -s -XPOST $Y/fenster -H "$J" -d '{"b":400,"h":700}')"
+  for i in $(seq 1 40); do [ "$(curl -s -o "$T/fenster.jpg" -w '%{http_code}' $Y/fenster/bild)" = 200 ] && break; sleep 0.5; done
+  echo "--- YT Fenster Bild: $(python3 -c 'import sys; b=open(sys.argv[1],"rb").read(); print(b[:3]==b"\xff\xd8\xff", len(b)>2000)' "$T/fenster.jpg")"
+  cp "$T/fenster.jpg" /tmp/e2e-fenster.jpg
+  echo "--- YT Fenster Eingaben: $(E '{"t":"klick","x":150,"y":120}'; E '{"t":"text","s":"FALSCHgeheim"}'; E '{"t":"taste","k":"Enter"}'; E '{"t":"taste","k":"F12"}'; E '{"t":"ende"}')"
+  sleep 4; echo "--- YT Fenster nach falschem Passwort: $(curl -s $Y/fenster)"
+  echo "--- YT Fenster richtig: $(E '{"t":"klick","x":150,"y":120}'; E '{"t":"text","s":"richtig"}'; E '{"t":"taste","k":"Enter"}')"
+  for i in $(seq 1 20); do curl -s $Y/fenster | grep -q '"angemeldet":true' && break; sleep 0.5; done
+  echo "--- YT Fenster Stand: $(curl -s $Y/fenster)"
+  echo "--- YT Fenster zu: $(curl -s -XPOST $Y/fenster/zu | python3 -c 'import json,sys; d=json.load(sys.stdin); print("connected", d.get("connected"))')"
+  echo "--- YT Fenster danach: $(curl -s $Y/fenster) Bild $(curl -s -o /dev/null -w '%{http_code}' $Y/fenster/bild) Reste $(ls "$T/data/work" | grep -c fenster)"
+  echo "--- YT Fenster Passwort im Log: $(grep -c 'FALSCHgeheim\|richtig' "$T/server.log")"
+else
 echo "--- YT Login gut (cookies.txt)"; curl -s -XPOST $Y/login -H "$J" -d '{"cookie":".youtube.com\tTRUE\t/\tTRUE\t0\tSID\tgut\n.youtube.com\tTRUE\t/\tTRUE\t0\tHSID\tGEHEIM123geheim"}'; echo
+fi
 echo "--- YT Einstellungen"; curl -s -XPOST $Y/settings -H "$J" -d "{\"privat\":$PRIV,\"max_day\":999,\"auto\":$([ "${YT_KNOPF:-}${YT_NACH:-}" != "" ] && echo false || echo true)}"; echo
 echo "--- Login falsch";  curl -s -XPOST $A/tiktok/web/login -H 'content-type: application/json' -d '{"cookie":"falschfalschfalsch"}'; echo
 echo "--- Login kaputtes JSON"; curl -s -XPOST $A/tiktok/web/login -H 'content-type: application/json' -d '{"cookie":"[{\"name\":\"sessionid\",\"value\":\"GEHEIM123geheim\""}'; echo
@@ -81,7 +98,8 @@ echo "--- Stub hat bekommen:"; curl -s 127.0.0.1:9911/log; echo
 for i in $(seq 1 45); do
   n=$(curl -s 127.0.0.1:9912/log | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))'); [ "$n" != 0 ] && break; sleep 2
 done
-sleep 3
+# der Worker trägt den Post erst ein, wenn das Skript fertig ist
+for i in $(seq 1 30); do curl -s $Y | grep -q '"posts":\[{' && break; sleep 1; done
 echo "--- YT-Stub hat bekommen:"; curl -s 127.0.0.1:9912/log; echo
 echo "--- YT Status:"; curl -s $Y; echo
 OK=$(curl -s 127.0.0.1:9912/log | PRIV=$PRIV python3 -c 'import json,os,sys

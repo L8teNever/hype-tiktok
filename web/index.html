@@ -45,6 +45,33 @@
       </nav>
     </header>
 
+    <!-- YouTube-Anmeldung: Browser auf dem Server, hier nur Bild und Eingaben -->
+    <div id="ytf" class="pv hidden">
+      <div class="ytf-box">
+        <div class="row between ytf-kopf">
+          <h2>Bei YouTube anmelden</h2>
+          <button id="ytf-fertig">Fertig</button>
+        </div>
+        <p id="ytf-info" class="muted">Starte den Browser …</p>
+        <div id="ytf-rahmen" class="ytf-rahmen" tabindex="0"><img id="ytf-bild" alt="Browser auf dem Server" draggable="false"></div>
+        <form id="ytf-form" class="row ytf-zeile">
+          <input id="ytf-text" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Hier tippen, dann Senden">
+          <button>Senden</button>
+        </form>
+        <div class="row wrap ytf-zeile">
+          <button class="ghost" data-taste="Enter">Enter</button>
+          <button class="ghost" data-taste="Backspace">Löschen</button>
+          <button class="ghost" data-taste="Tab">Tab</button>
+          <button class="ghost" data-rad="-400">Hoch</button>
+          <button class="ghost" data-rad="400">Runter</button>
+          <button class="ghost" data-befehl="zurueck">Zurück</button>
+          <button class="ghost" data-befehl="neu">Neu laden</button>
+        </div>
+        <label class="check"><input type="checkbox" id="ytf-geheim"> Eingabe im Textfeld verbergen</label>
+        <p class="muted">Ins Bild tippen = klicken. Erst das Feld im Bild antippen, dann unten Text eingeben und senden. Am PC kannst du nach einem Klick ins Bild auch direkt tippen.
+          Was du eingibst, geht nur an den Browser auf dem Server und wird nicht gespeichert. Ohne Eingabe schließt sich das Fenster nach 10 Minuten.</p>
+      </div>
+    </div>
     <!-- Claude-Login: claude auth login läuft im Container-Terminal -->
     <div id="login" class="card login hidden">
       <div class="row between">
@@ -242,26 +269,24 @@
         <div class="card">
           <h3 class="sec"><span class="ic"><svg class="ms" aria-hidden="true"><use href="#i-smart_display"/></svg></span>YouTube Shorts</h3>
           <p id="yt-info" class="muted">Lädt …</p>
-          <div id="yt-form">
-            <label>Cookies deines Clip-Kanals
-              <textarea id="yt-cookie" rows="3" autocomplete="off" spellcheck="false" placeholder="Cookie-Export von youtube.com (JSON oder cookies.txt)"></textarea>
-            </label>
-            <details class="howto">
-              <summary>Wo finde ich das?</summary>
-              <ol>
-                <li>Am PC in Chrome ein <b>Inkognito-Fenster</b> öffnen und auf youtube.com mit dem <b>Clip-Kanal</b> anmelden.</li>
-                <li>Mit der Erweiterung „Cookie-Editor“ (im Inkognito-Modus erlauben) auf youtube.com „Export → JSON“ und alles hier einfügen.</li>
-                <li>Das Inkognito-Fenster <b>schließen, ohne dich abzumelden</b> – sonst wird die Sitzung ungültig.</li>
-              </ol>
-              <p>Inoffiziell, wie der TikTok-Browser-Modus: Google kann die Sitzung ablehnen oder den Kanal sperren. Die Cookies werden nur zum
-                Anmelden genutzt und danach gelöscht; die Sitzung bleibt im Browser-Profil auf dem Server. Der Kanal muss schon angelegt sein.</p>
-            </details>
-          </div>
+          <p class="muted">Du meldest dich in einem Browser an, der auf dem Server läuft – ganz normal mit deinem Google-Konto. Die Sitzung bleibt dort, es werden keine Cookies mehr kopiert.</p>
           <div class="row wrap tt-row">
-            <button id="yt-connect">Verbinden</button>
+            <button id="yt-anmelden">Bei YouTube anmelden</button>
             <button id="yt-logout" class="ghost hidden">Trennen</button>
             <a id="yt-shot" class="btn ghost hidden" href="/api/youtube/web/screenshot" target="_blank" rel="noopener">Letzter Screenshot</a>
           </div>
+          <details id="yt-form" class="howto">
+            <summary>Stattdessen mit Cookies verbinden <small>(alter Weg)</small></summary>
+            <label>Cookies deines Clip-Kanals
+              <textarea id="yt-cookie" rows="3" autocomplete="off" spellcheck="false" placeholder="Cookie-Export von youtube.com (JSON oder cookies.txt)"></textarea>
+            </label>
+            <ol>
+              <li>Am PC in Chrome ein <b>Inkognito-Fenster</b> öffnen und auf youtube.com mit dem <b>Clip-Kanal</b> anmelden.</li>
+              <li>Mit der Erweiterung „Cookie-Editor“ (im Inkognito-Modus erlauben) auf youtube.com „Export → JSON“ und alles hier einfügen.</li>
+              <li>Das Inkognito-Fenster <b>schließen, ohne dich abzumelden</b> – sonst wird die Sitzung ungültig.</li>
+            </ol>
+            <button id="yt-connect" class="ghost">Mit Cookies verbinden</button>
+          </details>
           <label class="check"><input type="checkbox" id="yt-auto"> Jedes gepostete TikTok automatisch auch als Short hochladen</label>
           <label class="check"><input type="checkbox" id="yt-privat"> Als „Privat“ hochladen – aus = öffentlich</label>
           <label>Höchstens so viele Shorts pro Tag <small>(1–100)</small>

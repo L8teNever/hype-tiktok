@@ -46,6 +46,8 @@ pub fn routes() -> Router<App> {
         .route("/", get(|| async { asset("text/html; charset=utf-8", PAGE.as_str()) }))
         .route("/style.css", get(|| async { asset("text/css; charset=utf-8", CSS) }))
         .route("/app.js", get(|| async { asset("text/javascript; charset=utf-8", JS) }))
+        // kurze Adresse fürs Anmelde-Fenster von YouTube
+        .route("/youtube", get(|| async { axum::response::Redirect::to("/#/youtube-anmelden") }))
         .route("/terms", get(|| async { asset("text/html; charset=utf-8", TERMS) }))
         .route("/privacy", get(|| async { asset("text/html; charset=utf-8", PRIVACY) }))
         .route("/icon.png", get(|| async { ([(header::CONTENT_TYPE, "image/png")], ICON).into_response() }))

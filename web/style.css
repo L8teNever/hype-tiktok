@@ -262,6 +262,15 @@ main { max-width: 1240px; margin: 0 auto; padding: 16px 16px calc(var(--nav-h) +
 
 /* ---------- TikTok-Vorschau ---------- */
 .pv { position: fixed; inset: 0; z-index: 50; background: rgba(20,18,24,.97); overflow: auto; overscroll-behavior: contain; }
+.ytf-box { max-width: 1140px; margin: 0 auto; padding: calc(12px + env(safe-area-inset-top, 0px)) 12px 24px; }
+.ytf-kopf { position: sticky; top: 0; z-index: 1; background: var(--bg, #141218); padding: 8px 0; }
+.ytf-kopf h2 { margin: 0; font-size: 20px; }
+#ytf-info { margin: 0 0 8px; font-size: 13px; }
+.ytf-rahmen { background: #000; border-radius: var(--r); overflow: hidden; min-height: 200px; outline: none; box-shadow: 0 0 0 1px var(--line); touch-action: manipulation; }
+.ytf-rahmen:focus { box-shadow: 0 0 0 2px var(--primary); }
+.ytf-rahmen img { display: block; width: 100%; height: auto; cursor: pointer; -webkit-user-select: none; user-select: none; }
+.ytf-zeile { margin-top: 10px; gap: 8px; }
+.ytf-zeile input { flex: 1; min-width: 0; }
 .pv-box { min-height: 100%; display: flex; flex-direction: column; align-items: center; gap: 16px;
   padding: calc(12px + env(safe-area-inset-top, 0px)) 16px 0; }
 .phone { position: relative; flex: none; width: min(100%, 380px, calc((100dvh - 190px) * 9 / 16)); aspect-ratio: 9/16; background: #000;
