@@ -51,8 +51,10 @@
   wird um den Faktor kleiner (gleiches Seitenverhältnis); `zoom` < 1,05 = keiner, `y` dann neutral 0,5. Gilt auch in `wechsel` und per Opus-Vorschlag.
   Wie `schnitt`: Modellwert wird in `parse_verdict` entfernt, nur `bild::parse` setzt ihn (Prozent → 0..1, geklemmt, Unsinn → „ganz“).
   Ein Filter (`bild::filter`, nur aus Zahlen gebaut) für Upload und Vorschau.
-  Unten steht nur `twitch.tv/<Kanal>` (immer y 1344); bei ganz/zoom/Ausschnitt rückt das Bild per `fg_y` nach oben, bis es
-  über dem Text endet (nie über `OBEN_MIN`; zu hohe Bilder liegen mittig, Text dann im Bild). Untertitel-Unterkante bei jedem Layout gleich direkt darüber (`UT_UNTEN`, `force_style=MarginV`).
+  Kein Kanal-Hinweis mehr im Video (`twitch.tv/<Kanal>` steht in der Beschreibung, Wunsch des Nutzers; `filter` baut kein `drawtext` mehr,
+  auch bei der zweiten Sicht). Bei ganz/zoom/Ausschnitt rückt das Bild per `fg_y` nach oben, bis es über der Untertitel-Zeile (`TEXT_Y` 1344)
+  endet (nie über `OBEN_MIN`; zu hohe Bilder liegen mittig). Untertitel stehen dort, wo früher der Kanal stand: Unterkante `UT_UNTEN` (1400,
+  `force_style=MarginV`), Marker-Streifen ab `MARKER_Y` 960.
   Vorschau `GET /api/hits/{id}/preview`: Standbild der Clip-Mitte (`work/vorschau/<id>.src.jpg`, sonst Twitch-Vorschaubild) → JPEG.
   Ganzes Video: `POST /api/hits/{id}/preview/video` startet `tiktok::fetch_and_render` (gleicher Weg wie der Upload, inkl. Schnitt)
   im Hintergrund (eins gleichzeitig, Status per GET), Ergebnis `work/vorschau/<id>.mp4` (max. 4, älteste weg), `GET .../preview.mp4` mit Range
@@ -114,7 +116,7 @@
   abgleichen (8 kHz, je 10 ms 16 Tonhöhen-Bänder, normierte Korrelation; nur bei Güte ≥ `MIN_R` und zweitbester Stelle ≤ 75 % davon),
   dann `src` durch ein fertiges 1080×1920 ersetzen (oben eigene Sicht als 9:8-Streifen um Sonnets x, unten der andere, Ton vom eigenen).
   Danach `Quelle.duo`: Layout fest „ganz“ (Sonnets/Opus' Bild gilt dafür nicht, Hook/`untertitel_im_bild` bleiben), kein `content_box`,
-  unten `twitch.tv/a + b`. Jeder Fehler (keine Aufzeichnung, Ton passt nicht, Schnitt nicht ladbar) → Video wie ohne. Die Standbild-Vorschau
+  kein Kanal-Hinweis. Jeder Fehler (keine Aufzeichnung, Ton passt nicht, Schnitt nicht ladbar) → Video wie ohne. Die Standbild-Vorschau
   zeigt nur die eigene Sicht. An echten Streams ungeprüft. Test: `DUO=gut|fremd|kein_vod scripts/test/e2e-duo.sh`.
 - Streamer-Wissen (`streamer.rs`, Einstellung `streamer_wissen`, Standard an): Steckbrief je Kanal in `/data/streamer.json` (0600, nicht in
   `state.json`): `name`, `bio` (Twitch-Beschreibung), `fakten[{text, quelle: web|clip, at}]`, `geprueft`. Zwei Quellen: (1) Arbeiter

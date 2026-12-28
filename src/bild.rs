@@ -18,17 +18,15 @@ use std::path::{Path as FsPath, PathBuf};
 pub const FONT: &str = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf";
 /// Zoom: 1 = ganze Breite, ab ~3,16 füllt ein 16:9-Bild den Hochkant-Rahmen
 pub const ZOOM_MAX: f64 = 3.5;
-/// Schrift für den Kanal-Hinweis (twitch.tv/<Kanal>)
-const TEXT_STYLE: &str = "fontcolor=white:fontsize=46:borderw=3:bordercolor=black@0.7:x=(w-text_w)/2";
-/// letzte Zeile des Blocks (70 % der Höhe), darunter verdeckt TikTok mit Konto/Beschreibung
+/// Oberkante der Untertitel-Zeile unter dem Bild (70 % der Höhe; hier stand früher „twitch.tv/<Kanal>“ – der Kanal steht
+/// ohnehin in der Beschreibung, darum kein Text mehr im Video, Wunsch des Nutzers). Darunter verdeckt TikTok mit Konto/Beschreibung.
 const TEXT_Y: i64 = 1344;
-const TEXT_STEP: i64 = 60;
-/// Abstand zwischen Bild-Unterkante und Textblock
+/// Abstand zwischen Bild-Unterkante und Untertitel-Zeile
 const TEXT_ABSTAND: i64 = 24;
-/// Unterkante unserer Untertitel: knapp über dem Kanal-Hinweis, bei jedem Layout gleich
-const UT_UNTEN: i64 = TEXT_Y - TEXT_ABSTAND - 16;
-/// Oberkante des Marker-Untertitel-Streifens (520 px hoch, Schrift liegt in dessen Mitte) – Schrift endet über dem Kanal-Hinweis
-pub const MARKER_Y: i64 = 840;
+/// Unterkante unserer Untertitel: eine Zeile ab TEXT_Y, bei jedem Layout gleich (mehr Zeilen wachsen nach oben ins Bild)
+const UT_UNTEN: i64 = TEXT_Y + 56;
+/// Oberkante des Marker-Untertitel-Streifens (520 px hoch, Schrift liegt in dessen Mitte) – Schrift endet etwa auf UT_UNTEN
+pub const MARKER_Y: i64 = 960;
 /// Bild (ganz/zoom/Ausschnitt) rückt nach oben, bis der Textblock darunter passt – aber nicht über diese Linie
 /// (oben blendet TikTok „Folge ich | Für dich“ ein). Passt es so nicht, liegt der Text unten im Bild.
 const OBEN_MIN: i64 = 160;
@@ -289,22 +287,12 @@ fn f(n: f64) -> String {
     format!("{n:.4}")
 }
 
-/// ffmpeg-Filter (Eingang [0:v], Ausgang [v], 1080×1920). Unten steht nur der Kanal-Hinweis (kein Clip-Titel).
+/// ffmpeg-Filter (Eingang [0:v], Ausgang [v], 1080×1920). Kein Text im Bild außer Untertiteln/Hook; `_channel`/`_font` sind seit dem Wegfall des Kanal-Hinweises unbenutzt.
 /// `ausschnitt` (nur vom Code gesetzt, siehe `content_box`): Bild ist (zeitweise) bis auf ein Rechteck schwarz → dort nur
 /// dieses Rechteck groß zeigen. Sonnets Zoom/Facecam-Werte gelten dann nicht (beziehen sich aufs volle Bild).
-pub fn filter(bild: &Bild, ausschnitt: Option<&Ausschnitt>, untertitel: Option<&FsPath>, channel: &str, font: Option<&str>) -> String {
-    // „a+b“ = zwei Kanäle (zweite Sicht); jeder Name nur aus Buchstaben/Ziffern/_
-    let name = channel
-        .split('+')
-        .map(|n| n.chars().filter(|c| c.is_alphanumeric() || *c == '_').take(40).collect::<String>())
-        .filter(|n| !n.is_empty())
-        .take(2)
-        .collect::<Vec<_>>()
-        .join(" + ");
-    let rows = i64::from(font.is_some() && !name.is_empty());
-    // Oberkante des Kanal-Hinweises (immer auf TEXT_Y); darüber endet das Bild
-    let text_oben = if rows > 0 { TEXT_Y - (rows - 1) * TEXT_STEP } else { TEXT_Y + TEXT_STEP };
-    let bild_unten = text_oben - TEXT_ABSTAND;
+pub fn filter(bild: &Bild, ausschnitt: Option<&Ausschnitt>, untertitel: Option<&FsPath>, _channel: &str, _font: Option<&str>) -> String {
+    // Bild endet immer über der Untertitel-Zeile; Kanal-Hinweis gibt es keinen mehr
+    let bild_unten = TEXT_Y - TEXT_ABSTAND;
     let base = mit_wechseln(bild, bild_unten);
     let mut s = match ausschnitt {
         None => base,
@@ -316,18 +304,12 @@ pub fn filter(bild: &Bild, ausschnitt: Option<&Ausschnitt>, untertitel: Option<&
         }
     };
     // Untertitel (ASS-Datei aus untertitel.rs) – nur ein vom Code gebauter Pfad, nie Text in der Kette;
-    // Unterkante immer an derselben Stelle direkt über dem Kanal-Hinweis, Abstand nur aus Zahlen
+    // Unterkante immer an derselben Stelle (wo früher der Kanal-Hinweis stand), Abstand nur aus Zahlen
     if let Some(p) = untertitel.filter(|p| crate::untertitel::pfad_ok(p)) {
-        let unterkante = (bild_unten - 16).min(UT_UNTEN);
+        let unterkante = UT_UNTEN;
         // relativer Name = PC-Helfer: Schrift liegt dort als font.ttf im Arbeitsordner (Windows hat kein DejaVu)
         let fonts = if p.is_relative() { ":fontsdir=." } else { "" };
         s.push_str(&format!(",subtitles=filename={}{fonts}:force_style='MarginV={}'", p.display(), 1920 - unterkante));
-    }
-    if let Some(font) = font {
-        // nur der Kanal-Hinweis – den Clip-Titel blenden wir nicht ein
-        if !name.is_empty() {
-            s.push_str(&format!(",drawtext=fontfile={font}:text='twitch.tv/{name}':{TEXT_STYLE}:y={text_oben}"));
-        }
     }
     s.push_str(",format=yuv420p[v]");
     s
@@ -810,10 +792,8 @@ mod tests {
     #[test]
     fn filter_ohne_sonderzeichen() {
         let f = filter(&Bild::default(), None, None, "pa'pa:platte", Some(FONT));
-        assert!(f.contains("twitch.tv/papaplatte") && f.ends_with("[v]"));
-        assert!(!filter(&Bild::default(), None, None, "x", None).contains("drawtext"));
-        let f = filter(&Bild::default(), None, None, "pa'pa+re:w+dritter", Some(FONT));
-        assert!(f.contains("text='twitch.tv/papa + rew'"), "{f}");
+        // kein Kanal-Hinweis mehr: der Name kommt gar nicht in die Kette
+        assert!(!f.contains("papa") && !f.contains("drawtext") && f.ends_with("[v]"));
     }
 
     /// cropdetect-Zeilen: je Eintrag (von_s, bis_s, Box) im Takt von DET_FPS
@@ -886,7 +866,7 @@ mod tests {
         let ohne = filter(&Bild::default(), None, None, "trymacs", Some(FONT));
         // Untertitel: nur sauberer Pfad kommt in die Kette
         let u = filter(&Bild::default(), None, Some(FsPath::new("/data/work/vorschau/a.ass")), "trymacs", Some(FONT));
-        assert!(u.contains(&format!(",subtitles=filename=/data/work/vorschau/a.ass:force_style='MarginV={}',drawtext", 1920 - UT_UNTEN)));
+        assert!(u.contains(&format!(",subtitles=filename=/data/work/vorschau/a.ass:force_style='MarginV={}',format", 1920 - UT_UNTEN)));
         assert!(!filter(&Bild::default(), None, Some(FsPath::new("/x/a'b.ass")), "t", None).contains("subtitles"));
         assert!(!ohne.contains("split") && !ohne.contains("[basis]"));
         let z = Bild { layout: Layout::Zoom, zoom: 3.0, ..Bild::default() };
@@ -894,23 +874,20 @@ mod tests {
         let f = filter(&z, Some(&immer), None, "trymacs", Some(FONT));
         // Sonnets Zoom gilt nicht, Rechteck wird ins Bild geklemmt (x ≤ 1 − w)
         assert!(f.starts_with("[0:v]crop=w='iw*0.3000':h='ih*0.5000':x='iw*0.7000':y='ih*0.5000'"));
-        assert!(!f.contains("iw/3") && f.contains("twitch.tv/trymacs") && f.ends_with("[v]"));
+        assert!(!f.contains("iw/3") && !f.contains("twitch.tv") && f.ends_with("[v]"));
         // zeitweise: Zoom bleibt, Ausschnitt nur in den Abschnitten darüber
         let zeitweise = Ausschnitt { zeiten: vec![(0.0, 18.8), (30.2, 40.0)], ..immer };
         let f = filter(&z, Some(&zeitweise), None, "trymacs", Some(FONT));
         assert!(f.contains("iw/3") && f.contains("[basis][aus]overlay=x=0:y=0:enable='between(t,0.0000,18.8000)+between(t,30.2000,40.0000)'"));
-        assert!(f.find("[aus]").unwrap() < f.find("twitch.tv").unwrap());
     }
 
     #[test]
-    fn nur_kanal_kein_titel() {
+    fn kein_text_im_video() {
         let zoom = Bild { layout: Layout::Zoom, zoom: 2.0, ..Bild::default() };
         let f = filter(&zoom, None, None, "trymacs", Some(FONT));
-        // genau eine Textzeile: der Kanal-Hinweis auf TEXT_Y, kein textfile
-        assert_eq!(f.matches("drawtext").count(), 1);
-        assert!(!f.contains("textfile"));
-        assert!(f.contains(&format!("twitch.tv/trymacs':{TEXT_STYLE}:y={TEXT_Y}")));
-        // Bild endet knapp darüber
+        // weder Kanal-Hinweis noch Clip-Titel
+        assert!(!f.contains("drawtext") && !f.contains("textfile") && !f.contains("trymacs"));
+        // Bild endet knapp über der Untertitel-Zeile
         assert!(f.contains(&format!("max({OBEN_MIN},{}-h)", TEXT_Y - TEXT_ABSTAND)));
     }
 
@@ -918,14 +895,14 @@ mod tests {
     fn bild_ueber_dem_text() {
         // gleiche Rechnung wie der ffmpeg-Ausdruck: y = min((H−h)/2, max(OBEN_MIN, unten − h))
         let y = |h: i64, unten: i64| ((1920 - h) / 2).min(OBEN_MIN.max(unten - h));
-        let unten = TEXT_Y - 2 * TEXT_STEP - TEXT_ABSTAND;
-        // ganz (608 hoch): endet über dem Text statt mittig hineinzuragen
-        assert_eq!(y(608, unten) + 608, unten);
+        let unten = TEXT_Y - TEXT_ABSTAND;
+        // ganz (608 hoch): liegt mittig und endet schon über der Untertitel-Zeile
+        assert!(y(608, unten) + 608 <= unten);
         // zoom 1,6 (972 hoch): passt ebenfalls darüber
         assert_eq!(y(972, unten) + 972, unten);
         assert!(y(972, unten) >= OBEN_MIN);
         // zu hoch: nicht über OBEN_MIN hinaus; füllt es den Rahmen, bleibt es bei 0
-        assert_eq!(y(1100, unten), OBEN_MIN);
+        assert_eq!(y(1200, unten), OBEN_MIN);
         assert_eq!(y(1920, unten), 0);
     }
 }
