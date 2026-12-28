@@ -308,12 +308,13 @@ pub async fn erstellen(app: &App, src: &Path, out: &Path, mit_ut: bool, zensiere
 }
 
 async fn versuch(app: &App, src: &Path, out: &Path, mit_ut: bool, zensieren: bool) -> anyhow::Result<Ton> {
-    // Reihenfolge: Groq → NVIDIA (beide gehostet, keine Serverlast) → PC-Helfer → keine Untertitel.
+    // Mit Groq-Schlüssel: nur Groq, als Rückfall Whisper am PC-Helfer (NVIDIA bleibt dann aus, Wunsch des Nutzers).
+    // Ohne Groq: NVIDIA → PC-Helfer (nur mit Einstellung `helfer_whisper`) → keine Untertitel.
     // Whisper auf dem Server selbst nie – der ist mit den Prüfungen schon voll (Wunsch des Nutzers).
+    let nur_groq = crate::groq::eingerichtet(app);
     let groq = crate::groq::bereit(app);
-    let nvidia = crate::nvidia::bereit(app);
-    // Einstellung `helfer_whisper` aus → der PC rendert nur, Whisper dort bleibt weg.
-    let pc = app.state.lock().unwrap().settings.helfer_whisper;
+    let nvidia = !nur_groq && crate::nvidia::bereit(app);
+    let pc = nur_groq || app.state.lock().unwrap().settings.helfer_whisper;
     if !groq && !nvidia && !(pc && crate::helfer::online(app)) {
         anyhow::bail!("weder Groq/NVIDIA noch PC-Helfer da – Untertitel/Zensur nur über sie");
     }

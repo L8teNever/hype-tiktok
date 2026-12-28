@@ -76,6 +76,11 @@ fn sprache_ok(s: &str) -> bool {
     s == "multi" || (s.len() == 2 && s.chars().all(|c| c.is_ascii_lowercase()))
 }
 
+/// Schlüssel eingetragen (egal ob gerade Pause) – dann ist Groq der einzige gehostete Weg
+pub fn eingerichtet(app: &App) -> bool {
+    laden(app).is_some()
+}
+
 /// Schlüssel eingetragen und gerade keine Pause wegen Anfragelimit
 pub fn bereit(app: &App) -> bool {
     laden(app).is_some() && !zustand(|z| z.pause_bis.is_some_and(|t| Instant::now() < t))

@@ -8,7 +8,7 @@
 # NVIDIA=gut|ohne_zeiten|limit: Untertitel über den Riva-Nachbau (scripts/test/stub-riva.py, braucht pip nvidia-riva-client);
 #   gut → piept auch ohne Helfer, ohne_zeiten/limit → Rückfall PC-Helfer (mit HELFER=1). Schlüssel darf nirgends auftauchen.
 # MARKER=1: gemalte Marker-Untertitel (scripts/marker, braucht pip pillow cairocffi + libcairo2) statt ASS; ohne = klassisch.
-# GROQ=gut|ohne_zeiten|limit: dasselbe über den Groq-Nachbau (scripts/test/stub-groq.py); Groq wird vor NVIDIA gefragt.
+# GROQ=gut|ohne_zeiten|limit: dasselbe über den Groq-Nachbau (scripts/test/stub-groq.py); mit Groq-Schlüssel wird NVIDIA nie gefragt, Rückfall ist nur der PC-Helfer.
 # Voraussetzung: cargo build, node + playwright in /opt/tiktok-web, ffmpeg, python3.
 set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -125,7 +125,7 @@ if [ "$GROQ" != 0 ]; then
   [ "$(stat -c %a "$T/data/groq.json")" = 600 ] || { echo "groq.json nicht 0600"; fail=1; }
 fi
 curl -s -XPOST $A/tiktok/web/login -H 'content-type: application/json' -d '{"cookie":"sessionid=gut"}' >/dev/null
-curl -s -XPUT $A/settings -H 'content-type: application/json' -d '{"tiktok_privat":true,"thumbnail":true,"helfer_whisper":true}' >/dev/null
+curl -s -XPUT $A/settings -H 'content-type: application/json' -d "{\"tiktok_privat\":true,\"thumbnail\":true,\"helfer_whisper\":$([ "$GROQ" = 0 ] && echo true || echo false)}" >/dev/null
 # erster Poll legt „ab jetzt“ fest, der zweite findet den (5 s in der Zukunft datierten) Clip
 curl -s -XPOST $A/poll >/dev/null; sleep 3; curl -s -XPOST $A/poll >/dev/null
 for i in $(seq 1 30); do
@@ -153,7 +153,7 @@ if [ "${WECHSEL:-0}" = 1 ]; then
   ffprobe -v error -show_entries format=duration -of csv=p=0 "$V" | python3 -c 'import sys; d=float(sys.stdin.read()); print("Videolänge:", d); assert abs(d-8.5)<0.3, "nicht gekürzt"' || fail=1
 fi
 # Untertitel/Zensur nur über den PC-Helfer: ohne ihn rechnet der Server kein Whisper → kein Piep
-PIEP=$([ "$HELFER" = 1 ] || [ "$NVIDIA" = gut ] || [ "$GROQ" = gut ] && echo 1 || echo 0)
+PIEP=$([ "$HELFER" = 1 ] || [ "$GROQ" = gut ] || { [ "$GROQ" = 0 ] && [ "$NVIDIA" = gut ]; } && echo 1 || echo 0)
 echo "--- Ton um 1,25 s: Piep erwartet = $PIEP"
 PIEP=$PIEP python3 - "$V" <<'PY' || fail=1
 import subprocess, sys, struct, math
@@ -166,7 +166,7 @@ assert (b > 5*a) if os.environ["PIEP"] == "1" else (a > 5*b)
 PY
 if [ "$HELFER" = 1 ]; then
   echo "--- Helfer:"; cat "$T/helfer.log"
-  if [ "$NVIDIA" = gut ] || [ "$GROQ" = gut ]; then
+  if [ "$GROQ" = gut ] || { [ "$GROQ" = 0 ] && [ "$NVIDIA" = gut ]; }; then
     grep -q "PC-Helfer: Whisper fertig" "$T/server.log" && { echo "Helfer hat Whisper gerechnet, obwohl NVIDIA geht"; fail=1; }
   else
     grep -q "PC-Helfer: Whisper fertig" "$T/server.log" || { echo "Helfer hat kein Whisper gerechnet"; fail=1; }
@@ -183,7 +183,7 @@ fi
 if [ "$NVIDIA" != 0 ]; then
   echo "--- NVIDIA:"; cat "$T/riva.log"; grep -E "NVIDIA" "$T/server.log" | tail -3
   curl -s $A/nvidia | python3 -c 'import json,sys; print("Status:", json.load(sys.stdin))'
-  case "$NVIDIA" in
+  case "$([ "$GROQ" = 0 ] && echo "$NVIDIA")" in
     gut) grep -q "NVIDIA: 3 Wörter" "$T/server.log" || { echo "NVIDIA nicht genutzt"; fail=1; } ;;
     ohne_zeiten) grep -q "keine Wortzeiten" "$T/server.log" || { echo "fehlende Wortzeiten nicht erkannt"; fail=1; } ;;
     limit) curl -s $A/nvidia | python3 -c 'import json,sys; assert json.load(sys.stdin)["pause_s"]' || { echo "keine Pause nach Limit"; fail=1; } ;;
@@ -196,10 +196,12 @@ if [ "$GROQ" != 0 ]; then
   curl -s $A/groq | python3 -c 'import json,sys; print("Status:", json.load(sys.stdin))'
   case "$GROQ" in
     gut) grep -q "Groq: 3 Wörter" "$T/server.log" || { echo "Groq nicht genutzt"; fail=1; }
-         [ "$NVIDIA" != 0 ] && grep -q "NVIDIA: " "$T/server.log" && { echo "NVIDIA gefragt, obwohl Groq geht"; fail=1; } ;;
+         ;;
     ohne_zeiten) grep -q "Groq liefert keine Wortzeiten" "$T/server.log" || { echo "fehlende Wortzeiten nicht erkannt"; fail=1; } ;;
     limit) curl -s $A/groq | python3 -c 'import json,sys; p=json.load(sys.stdin)["pause_s"]; assert p and 60 < p <= 120, p' || { echo "keine Pause nach Limit"; fail=1; } ;;
   esac
+  # Mit Groq-Schlüssel wird NVIDIA nie gefragt, auch nicht bei Limit/fehlenden Wortzeiten
+  [ "$NVIDIA" != 0 ] && grep -q "NVIDIA: [0-9]* Wörter" "$T/server.log" && { echo "NVIDIA gefragt, obwohl Groq eingerichtet ist"; fail=1; }
   for f in "$T/server.log" "$T/helfer.log"; do [ -e "$f" ] && grep -q "$GQKEY" "$f" && { echo "Schlüssel im Log $f"; fail=1; }; done
   for u in state groq nvidia settings; do curl -s $A/$u | grep -q "$GQKEY" && { echo "Schlüssel in /api/$u"; fail=1; }; done
 fi

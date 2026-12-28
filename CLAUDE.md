@@ -91,7 +91,8 @@
   HELFER=0|1 scripts/test/e2e-untertitel.sh` (Stub `scripts/test/stub-riva.py`, braucht pip `nvidia-riva-client`).
 - Groq-Untertitel (`groq.rs`, Einstellungen „Groq-Untertitel“): gehostetes Whisper large-v3 über Groqs OpenAI-artige HTTP-Schnittstelle
   (`GROQ_API_URL`, Modell `GROQ_ASR_MODEL`; multipart von Hand gebaut, kein Skript, `verbose_json` mit Wortzeiten → SRT ein Wort je Block).
-  Wird VOR NVIDIA gefragt: Reihenfolge in `untertitel::versuch` Groq → NVIDIA → PC-Helfer (nur mit `helfer_whisper`) → keine Untertitel.
+  Ist ein Groq-Schlüssel eingetragen (`groq::eingerichtet`), gilt in `untertitel::versuch` nur noch Groq → PC-Helfer (als Rückfall, auch ohne
+  `helfer_whisper`) → keine Untertitel; NVIDIA wird dann nie gefragt (Wunsch des Nutzers). Ohne Groq: NVIDIA → PC-Helfer (nur mit `helfer_whisper`).
   429 → Pause laut `retry-after` (30–3600 s, sonst 600 s), Text ohne Wortzeiten → nächster Weg. Schlüssel in `/data/groq.json` (0600),
   nur als Bearer an Groq, nie loggen/zurückgeben; `POST /api/groq` speichert erst nach Probe (1 s Stille). Ton geht dabei an Groq.
   Test: `GROQ=gut|ohne_zeiten|limit scripts/test/e2e-untertitel.sh` (Stub `scripts/test/stub-groq.py`, Port 9933).
