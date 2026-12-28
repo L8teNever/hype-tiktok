@@ -45,6 +45,10 @@
 - Nacktheit (auch Spielfiguren/Avatare) verstößt gegen TikTok-Richtlinien: Sonnet meldet `nacktheit` (Prompt `NUDITY`),
   `reject_nudity` macht daraus immer „kein Treffer“ (kein 2. Blick, kein Schnitt; im VOD-Ausschnitt → ganz verwerfen).
   Haiku sortiert eindeutige Titel schon vorher aus.
+  Glücksspiel genauso (TikTok hat das Konto dafür eingeschränkt, Wunsch des Nutzers): Roulette, Slots, Wetten, Casino – auch im Casino eines
+  Spiels und mit Spielgeld. Sonnet meldet `gluecksspiel` (im selben Prompt-Block), `reject_nudity` behandelt es wie Nacktheit
+  („Aussortiert: Glücksspiel …“), Haiku sortiert eindeutige Titel/Kategorien aus, Opus wertet es in der Endkontrolle (Bild und Transkript)
+  immer als `verstoss`. „Jetzt posten“/„Trotzdem posten“ gehen an Opus vorbei.
 - `bild.rs`: Sonnet wählt das Hochformat (`bild`: ganz / zoom x,y,zoom / geteilt mit Facecam-Rechteck, plan). Kein Clip-Titel im Video (Wunsch des Nutzers).
   Hook (Einstellung `hook`, Standard an): Sonnet schreibt `bild.hook` (kurz, neugierig machend, nie der Clip-Titel) → `bild::hook_saeubern`
   (nur Buchstaben/Ziffern/harmlose Zeichen, ≤ `HOOK_MAX`) → `untertitel::ass` (Stil H, schwarz auf weißem Kasten, erste `HOOK_S` s,

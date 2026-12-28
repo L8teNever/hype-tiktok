@@ -188,6 +188,9 @@ pub struct Verdict {
     /// Nacktheit/sexuelle Inhalte gesehen (auch Spielfiguren) → verstößt gegen die TikTok-Richtlinien, wird aussortiert
     #[serde(default, skip_serializing_if = "is_false")]
     pub nacktheit: bool,
+    /// Glücksspiel gesehen (Roulette, Slots, Wetten – auch im Spiel) → TikTok schränkt dafür das Konto ein, wird aussortiert
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub gluecksspiel: bool,
     /// Bildaufteilung fürs Hochformat (Sonnets Vorschlag, von `bild::parse` geprüft und gesetzt)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bild: Option<crate::bild::Bild>,
@@ -206,9 +209,9 @@ fn is_false(b: &bool) -> bool {
     !*b
 }
 
-/// Was das Modell bei Nacktheit auch sagt: kein Treffer, kein 2. Blick, kein Schnitt
+/// Was das Modell bei Nacktheit oder Glücksspiel auch sagt: kein Treffer, kein 2. Blick, kein Schnitt
 fn reject_nudity(v: &mut Verdict) {
-    if v.nacktheit {
+    if v.nacktheit || v.gluecksspiel {
         v.interessant = false;
         v.mehr_sehen = false;
         v.schnitt = None;
@@ -217,7 +220,8 @@ fn reject_nudity(v: &mut Verdict) {
         v.mitstreamer = None;
         v.partner = None;
         v.tiktok_idee.clear();
-        v.grund = format!("Aussortiert: Nacktheit (gegen TikTok-Richtlinien) – {}", v.grund);
+        let was = if v.nacktheit { "Nacktheit" } else { "Glücksspiel" };
+        v.grund = format!("Aussortiert: {was} (gegen TikTok-Richtlinien) – {}", v.grund);
     }
 }
 
@@ -961,7 +965,8 @@ prüft danach nochmal –, aber lass offensichtlich Belangloses nicht durch. Die
 deshalb wenig. Achtung: Ein Clip trägt oft einfach den Stream-Titel, wenn der Clipper keinen eigenen vergibt. Ein starkes Zeichen \
 ist dagegen, wenn mehrere Zuschauer im selben Moment geclippt haben (weitere_clips_gleicher_moment). Clips, deren Titel klar auf \
 Nacktheit oder sexuelle Inhalte hinweist (auch bei Spielfiguren, z. B. Nackt-Mods), sind nicht interessant – das darf nicht \
-auf TikTok. {GUARD}"
+auf TikTok. Dasselbe gilt für Glücksspiel: Titel oder Spiel/Kategorie deuten klar auf Casino, Roulette, Slots, Blackjack, Poker um \
+Geld, Wetten oder Einsätze wie „alles auf Rot/Schwarz“ hin (auch im Casino eines Spiels, auch mit Spielgeld) → nicht interessant. {GUARD}"
     );
     let clips: Vec<Value> = batch.iter().map(clip_info).collect();
     let prompt = format!(
@@ -1008,7 +1013,12 @@ const NUDITY: &str = "Wichtig – TikTok-Richtlinien: Achte auf Nacktheit und se
 Animationen und Zeichnungen (z. B. nackte Charaktere im Spiel, Nackt-Mods, entblößte Brüste, Po oder Genitalien, sexuelle \
 Handlungen oder Gesten, aufreizende Nahaufnahmen in Unterwäsche/Bikini, VTuber-Modelle in solchen Posen). Ist so etwas zu sehen, \
 setze \"nacktheit\": true – der Clip wird dann aussortiert, egal wie gut er sonst ist. Im Zweifel true. Normale Kleidung, \
-Badesachen ohne sexuellen Fokus und angedeutete Gewalt zählen nicht.";
+Badesachen ohne sexuellen Fokus und angedeutete Gewalt zählen nicht. \
+Ebenso Glücksspiel – TikTok hat dafür das Konto schon eingeschränkt: Ist im Clip Glücksspiel zu sehen oder dreht er sich darum \
+(Roulette, Slots/Automaten, Blackjack, Poker oder Würfeln um Geld, Sportwetten, Casino- oder Wettseiten, Einsätze wie „alles auf \
+Rot“, Glücksrad um Geld – AUCH im Casino eines Spiels wie GTA/Roleplay und auch mit Spielgeld, auch nur als eingeblendetes Fenster), \
+setze \"gluecksspiel\": true – der Clip wird dann aussortiert, egal wie gut er sonst ist. Im Zweifel true. Gewöhnliche \
+Spielmechanik ohne Casino-Optik (Beute, Karten ziehen in einem Kartenspiel, Pack-Öffnungen) zählt nicht.";
 
 fn media_text(seen: &crate::video::Seen, what: &str) -> String {
     let mut m = String::new();
@@ -1152,7 +1162,7 @@ ca. {:.0} s vor bis {:.0} s nach dem Clip zu sehen und kannst selbst den Ausschn
         if wissen_an { crate::streamer::NOTIZ } else { "" }
     );
     let prompt = format!(
-        "Kriterien:\n{}\n\nClip:\n{}{media}\n\n{}\n\nAntwortformat:\n{{\"interessant\": true|false, \"score\": 0-10, \"grund\": \"1–2 Sätze, was im Clip passiert und warum (nicht) gut\", \"tiktok_idee\": \"Hook/Caption, nur wenn interessant\", \"nacktheit\": true|false, {bild}{mehr}",
+        "Kriterien:\n{}\n\nClip:\n{}{media}\n\n{}\n\nAntwortformat:\n{{\"interessant\": true|false, \"score\": 0-10, \"grund\": \"1–2 Sätze, was im Clip passiert und warum (nicht) gut\", \"tiktok_idee\": \"Hook/Caption, nur wenn interessant\", \"nacktheit\": true|false, \"gluecksspiel\": true|false, {bild}{mehr}",
         settings.criteria,
         serde_json::to_string_pretty(&clip_info(clip))?,
         bild_prompt
@@ -1168,7 +1178,7 @@ ca. {:.0} s vor bis {:.0} s nach dem Clip zu sehen und kannst selbst den Ausschn
         b.wechsel.retain(|w| w.ab_s < laenge - 1.0);
     }
     reject_nudity(&mut v);
-    if wissen_an && !v.nacktheit {
+    if wissen_an && !v.nacktheit && !v.gluecksspiel {
         crate::streamer::notiz_merken(app, &clip.broadcaster_name, &raw);
     }
     v.gesehen = if settings.thumbnail { seen.label.clone() } else { "nur Titel".into() };
@@ -1197,7 +1207,7 @@ ca. {:.0} s vor bis {:.0} s nach dem Clip zu sehen und kannst selbst den Ausschn
 erkennst du am Inhalt).{} Zeitstempel (Bilder und Transkript, m:ss) zählen ab Beginn dieses Ausschnitts; von_s/bis_s in Sekunden (1:15 = 75).{}\n\nWähle, wenn es sich lohnt, den besten Ausschnitt \
 fürs TikTok (zwischen {:.0} und {:.0} s lang). {SCHNITT_REGELN} Bewerte danach neu.\n\n{}\n\n\
 Antwortformat:\n{{\"interessant\": true|false, \"score\": 0-10, \"grund\": \"1–2 Sätze, was passiert und warum (nicht) gut\", \
-\"tiktok_idee\": \"Hook/Caption passend zum Ausschnitt, nur wenn interessant\", \"nacktheit\": true|false (im gewählten Ausschnitt), \"schnitt\": {{\"von_s\": Zahl, \"bis_s\": Zahl}} \
+\"tiktok_idee\": \"Hook/Caption passend zum Ausschnitt, nur wenn interessant\", \"nacktheit\": true|false (im gewählten Ausschnitt), \"gluecksspiel\": true|false (im gewählten Ausschnitt), \"schnitt\": {{\"von_s\": Zahl, \"bis_s\": Zahl}} \
 – nur wenn interessant, {bild}}}",
         settings.criteria,
         serde_json::to_string_pretty(&clip_info(clip))?,
@@ -1225,7 +1235,7 @@ Antwortformat:\n{{\"interessant\": true|false, \"score\": 0-10, \"grund\": \"1�
         v.gesehen += " · 2. Blick unbrauchbar";
         return Ok(v);
     }
-    if wissen_an && !v2.nacktheit {
+    if wissen_an && !v2.nacktheit && !v2.gluecksspiel {
         crate::streamer::notiz_merken(app, &clip.broadcaster_name, &raw2);
     }
     v2.mehr_sehen = false;
@@ -1574,5 +1584,8 @@ mod tests {
         assert!(ok.interessant && !ok.nacktheit);
         // nur bei true im gespeicherten Zustand
         assert!(!serde_json::to_string(&ok).unwrap().contains("nacktheit"));
+        let (mut g, _) = parse_verdict(r#"{"interessant": true, "score": 9, "grund": "Alles auf Schwarz im Casino", "tiktok_idee": "x", "gluecksspiel": true}"#);
+        reject_nudity(&mut g);
+        assert!(!g.interessant && g.tiktok_idee.is_empty() && g.grund.starts_with("Aussortiert: Glücksspiel"));
     }
 }
