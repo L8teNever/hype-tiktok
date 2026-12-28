@@ -31,6 +31,8 @@
       </div>
       <nav class="tabs">
         <button data-tab="hits" class="active"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.6 6.6 19.5l1.2-6L3.3 9.3l6.1-.7z"/></svg><span>Treffer</span><span id="hit-count" class="count"></span></button>
+        <button data-tab="posted"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9 9 9 0 0 1 9 9zM8 12.5l2.8 2.8L16 9.8"/></svg><span>Gepostet</span><span id="posted-count" class="count ok"></span></button>
+        <button data-tab="rejected"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9 9 9 0 0 1 9 9zM6 6l12 12"/></svg><span>Abgelehnt</span><span id="rejected-count" class="count grau"></span></button>
         <button data-tab="recent"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7v5l3 2M21 12a9 9 0 1 1-9-9 9 9 0 0 1 9 9z"/></svg><span>Verlauf</span></button>
         <button data-tab="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg><span>Einstellungen</span></button>
       </nav>
@@ -75,13 +77,20 @@
         <p id="hits-empty" class="empty hidden"><span class="empty-icon">🎬</span>Noch keine Treffer. Sobald Haiku <em>und</em> Sonnet einen neuen Clip spannend finden, taucht er hier auf.</p>
       </div>
 
+      <div id="tab-posted" class="tab hidden">
+        <p class="muted intro">Alles, was in den letzten 7 Tagen gepostet wurde – mit dem Hinweis, ob es auf TikTok, auf YouTube oder auf beiden ist.</p>
+        <div id="posted" class="list"></div>
+        <p id="posted-empty" class="empty hidden"><span class="empty-icon">📭</span>Noch nichts gepostet.</p>
+      </div>
+
+      <div id="tab-rejected" class="tab hidden">
+        <p class="muted intro">Diese Treffer hat die Endkontrolle abgelehnt. Mit „⚡ Trotzdem posten“ gehen sie ohne Kontrolle raus.</p>
+        <div id="rejected" class="grid"></div>
+        <p id="rejected-empty" class="empty hidden"><span class="empty-icon">👍</span>Nichts abgelehnt.</p>
+      </div>
+
       <div id="tab-recent" class="tab hidden">
         <p class="muted intro">Die letzten bewerteten Clips – links Vorfilter (Haiku), daneben gründliche Prüfung (Sonnet). ✓ = Ja, ✗ = Nein, · = nicht geprüft. Nur ✓ ✓ landet bei Treffer.</p>
-        <div id="posted-box" class="hidden">
-          <h3>Auf TikTok</h3>
-          <div id="posted" class="list"></div>
-          <h3>Bewertet</h3>
-        </div>
         <div id="recent" class="list"></div>
       </div>
 

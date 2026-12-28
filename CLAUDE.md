@@ -18,7 +18,8 @@
 - Frontend: `web/` (Vanilla HTML/CSS/JS, kein Build), per `include_str!` eingebettet → nach Änderungen neu bauen.
   Mobile-first (ab 760 px Tablet/Desktop): Reiter am Handy als feste Leiste unten, Vorschau dort Vollbild, Knöpfe ≥ 44 px,
   Eingaben 16 px (iOS-Zoom). Klicks in Karten per `closest("[data-…]")` – Knöpfe dürfen Icons/Spans enthalten. Keine externen Fonts/CDNs.
-  Adressen per Hash (`route()` in app.js): `#/treffer`, `#/verlauf`, `#/einstellungen`, `#/vorschau/<id>`, `#/claude` –
+  Adressen per Hash (`route()` in app.js): `#/treffer`, `#/gepostet` (TikTok-`posted` + YouTube-Posts je Clip mit „nur TikTok/nur YouTube/auf beiden“, `renderPosted`),
+  `#/abgelehnt` (Treffer mit Job-Status `abgelehnt`, erscheinen nicht mehr unter Treffer), `#/verlauf`, `#/einstellungen`, `#/vorschau/<id>`, `#/claude` –
   Seiten/Popups über `go(hash)` öffnen, über `leave()` schließen (Zurück-Taste schließt Popups), nie direkt ein-/ausblenden.
 - Claude immer über die CLI aufrufen (`claude::command` setzt CLAUDE_CONFIG_DIR usw.), nie API-Key.
   Clip-Titel sind fremder Text: Bewertungen ohne Tools (Sonnet nur `Read`, CLI-Arbeitsordner = `work/pruefung/<id>/`,
@@ -229,7 +230,7 @@
   `work/youtube/<id>.mp4` + `.json` (Titel ≤ 100 Zeichen, Beschreibung + Hashtags + `#shorts`); ein eigener Worker lädt nacheinander hoch –
   TikTok wartet nie darauf. Zustand und Einstellungen (auto/privat/max_day 1–100, Posts 7 Tage, letzter Fehler) in `/data/youtube-web.json`
   (0600), nicht in `state.json`; API `/api/youtube/web*`. `GET /api/youtube/web` liefert auch `posts`/`wartet` je Clip-ID →
-  Verlauf „Auf TikTok“ zeigt je Eintrag „auch auf YouTube“ mit Link bzw. „wartet“ (`ytZeile` in app.js). Max. 2 Versuche je Video, Schlange max. 20, älter als 24 h → weg,
+  Reiter „Gepostet“ zeigt je Eintrag, ob er auch auf YouTube ist (Link) bzw. „wartet“ (`renderPosted` in app.js). Max. 2 Versuche je Video, Schlange max. 20, älter als 24 h → weg,
   „Tageslimit“ von YouTube → 6 h Pause, Sitzung weg → getrennt (Videos bleiben liegen). Knopf „▶ Zu YouTube“ am Treffer (`POST /api/hits/{id}/youtube`, `ytHit` in app.js): ohne TikTok – nimmt die fertige Video-Vorschau oder rendert über `fetch_and_render` (teilt sich `bild::VIDEO_SLOT`), legt den Auftrag mit `hand: true` in die Schlange (läuft auch bei „automatisch“ aus; Tageslimit/Sichtbarkeit wie sonst), Stand in `hand{id: {status, detail}}`; der Treffer bleibt stehen. Test: `YT_KNOPF=1 scripts/test/e2e-youtube.sh`. „Trennen“ bricht einen laufenden Upload ab (`ABBRUCH`, Skript läuft in eigener Prozessgruppe, `Gruppe` beendet sie). Regeln wie bei TikTok: Cookies nie loggen/zurückgeben,
   bei „privat“ abbrechen statt öffentlich, Erfolg nur bei eindeutigem Signal. Die Selektoren fürs echte Studio sind ungeprüft
   (nur gegen `scripts/test/stub-ytstudio.mjs` getestet). Test: `[YT_PRIVAT=1] scripts/test/e2e-youtube.sh`.

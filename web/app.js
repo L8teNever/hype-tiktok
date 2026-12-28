@@ -187,15 +187,21 @@ function renderWarn() {
   $("warn").classList.toggle("hidden", !msgs.length);
 }
 
+const abgelehnt = (h) => !!h.tiktok && h.tiktok.status === "abgelehnt";
 function renderHits() {
-  const hits = state.data.hits || [];
-  $("hit-count").textContent = hits.length ? String(hits.length) : "";
-  $("hits-empty").classList.toggle("hidden", hits.length > 0);
+  const alle = state.data.hits || [];
+  // von der Endkontrolle abgelehnte Treffer haben einen eigenen Reiter
+  zeichneKarten("hits", alle.filter((h) => !abgelehnt(h)));
+  zeichneKarten("rejected", alle.filter(abgelehnt));
+}
+function zeichneKarten(wo, hits) {
+  $(wo === "hits" ? "hit-count" : "rejected-count").textContent = hits.length ? String(hits.length) : "";
+  $(wo + "-empty").classList.toggle("hidden", hits.length > 0);
   const tt = state.data.tiktok || {};
   const key = hits.map((h) => h.clip.id + ":" + (h.auch || 0) + ":" + (h.tiktok ? h.tiktok.status + h.tiktok.detail : "") + ":" + ytKey(h.clip.id)).join(",") + (tt.connected ? "+" : "-") + (ytStand.connected ? "y" : "");
-  if ($("hits").dataset.key === key) return; // nichts Neues → nicht neu zeichnen (Bilder flackern sonst)
-  $("hits").dataset.key = key;
-  $("hits").innerHTML = hits.map((h) => {
+  if ($(wo).dataset.key === key) return; // nichts Neues → nicht neu zeichnen (Bilder flackern sonst)
+  $(wo).dataset.key = key;
+  $(wo).innerHTML = hits.map((h) => {
     const c = h.clip, v2 = h.stage2 || {}, v1 = h.stage1 || {};
     const url = safeUrl(c.url);
     return `<article class="hit">
@@ -428,7 +434,7 @@ function ttButton(h) {
   return `<button class="tt-go" data-tt="${esc(h.clip.id)}" title="${(state.data.settings || {}).tiktok_privat ? "Zu TikTok posten (Nur ich)" : "Öffentlich auf TikTok posten"}">${label}</button>`;
 }
 
-$("hits").onclick = async (e) => {
+$("hits").onclick = $("rejected").onclick = async (e) => {
   const btn = e.target.closest("[data-pv],[data-tt],[data-yt],[data-del]");
   if (!btn) return;
   const d = btn.dataset;
@@ -877,28 +883,44 @@ function ytHit(id) {
   return { zeile: "", knopf: knopf("▶ Zu YouTube", `Als Short auf YouTube hochladen (${sicht}), ohne TikTok`) };
 }
 
-// „auch auf YouTube“ je geposteten Clip (Daten aus /api/youtube/web, IDs wie auf dem Server gesäubert)
+// Stand von YouTube (Daten aus /api/youtube/web, IDs wie auf dem Server gesäubert)
 let ytStand = { posts: [], wartet: [], hand: {}, connected: false, privat: false };
-function ytZeile(id) {
-  const key = String(id || "").replace(/[^A-Za-z0-9_-]/g, "");
-  const p = (ytStand.posts || []).find((x) => x.id === key);
-  if (p) {
-    const link = /^https:\/\/(youtu\.be|(www\.)?youtube\.com)\//.test(p.url || "")
-      ? ` · <a href="${esc(p.url)}" target="_blank" rel="noopener">ansehen</a>` : "";
-    return `<div class="reason yt-auch">▶ auch auf YouTube${p.privat ? " (privat)" : ""} · ${ago(p.at)}${link}</div>`;
-  }
-  if ((ytStand.wartet || []).includes(key)) return `<div class="reason yt-auch">▶ YouTube: wartet auf Upload</div>`;
-  return "";
+// Reiter „Gepostet“: TikTok-Posts (`posted`) und YouTube-Uploads zusammen, je Clip eine Zeile mit „wo“
+function renderPosted() {
+  const tt = state.data.posted || [];
+  const titel = (id) => {
+    const h = (state.data.hits || []).find((x) => x.clip.id === id) || (state.data.recent || []).find((x) => x.clip.id === id);
+    return h ? { title: h.clip.title, channel: h.clip.broadcaster_name } : { title: "Clip " + id, channel: "" };
+  };
+  const sauber = (id) => String(id || "").replace(/[^A-Za-z0-9_-]/g, "");
+  const zeilen = tt.map((p) => ({ id: p.id, title: p.title, channel: p.channel, at: p.at, tt: p, yt: (ytStand.posts || []).find((y) => y.id === sauber(p.id)) }));
+  // nur auf YouTube (Knopf „Zu YouTube“ ohne TikTok)
+  (ytStand.posts || []).filter((y) => !tt.some((p) => sauber(p.id) === y.id))
+    .forEach((y) => zeilen.push({ id: y.id, ...titel(y.id), at: y.at, tt: null, yt: y }));
+  zeilen.sort((a, b) => (b.at || 0) - (a.at || 0));
+  $("posted-count").textContent = zeilen.length ? String(zeilen.length) : "";
+  $("posted-empty").classList.toggle("hidden", zeilen.length > 0);
+  $("posted").innerHTML = zeilen.map((z) => {
+    const ytLink = z.yt && /^https:\/\/(youtu\.be|(www\.)?youtube\.com)\//.test(z.yt.url || "");
+    const ytText = "▶ YouTube" + (z.yt && z.yt.privat ? " (privat)" : "");
+    const wartet = !z.yt && (ytStand.wartet || []).includes(sauber(z.id));
+    const wo = [
+      z.tt && z.yt ? `<span class="beide">✓ auf beiden</span>` : `<span>${z.tt ? "nur TikTok" : "nur YouTube"}</span>`,
+      z.tt ? `<span class="tt-da">♪ TikTok${z.tt.status === "gepostet_privat" ? " (Nur ich)" : ""}</span>` : "",
+      z.yt ? (ytLink ? `<a class="yt-da" href="${esc(z.yt.url)}" target="_blank" rel="noopener">${ytText} ↗</a>` : `<span class="yt-da">${ytText}</span>`) : "",
+      wartet ? `<span class="fehlt">YouTube: wartet auf Upload</span>` : "",
+    ].join("");
+    const info = [z.channel, z.tt ? (TT_LABEL[z.tt.status] || z.tt.status) : "", z.tt ? z.tt.detail : ""].filter(Boolean).map(esc).join(" · ");
+    return `<div class="item posted">
+      <div><b>${esc(z.title)}</b>
+        ${info ? `<div class="reason">${info}</div>` : ""}<div class="wo">${wo}</div></div>
+      <span class="when">${ago(z.at)}</span>
+    </div>`;
+  }).join("");
 }
 
 function renderRecent() {
-  const posted = state.data.posted || [];
-  $("posted-box").classList.toggle("hidden", !posted.length);
-  $("posted").innerHTML = posted.map((p) => `<div class="item posted">
-      <div><b>${esc(p.title)}</b>
-        <div class="reason">${esc(p.channel)} · ${esc(TT_LABEL[p.status] || p.status)} · ${esc(p.detail)}</div>${ytZeile(p.id)}</div>
-      <span class="when">${ago(p.at)}</span>
-    </div>`).join("");
+  renderPosted();
   const list = state.data.recent || [];
   const m1 = modelLabel(0, "haiku"), m2 = modelLabel(1, "sonnet");
   $("recent").innerHTML = list.length ? list.map((e) => {
@@ -978,7 +1000,7 @@ $("poll").onclick = async () => { await api("/poll", { method: "POST" }).catch((
 // ---------- Tabs & Adresse ----------
 // Jede Seite und jedes Popup hat eine eigene Adresse (#/treffer, #/verlauf, #/einstellungen,
 // #/vorschau/<id>, #/claude) – Link teilen/neu laden öffnet dasselbe, Zurück schließt Popups.
-const TABS = { treffer: "hits", verlauf: "recent", einstellungen: "settings" };
+const TABS = { treffer: "hits", gepostet: "posted", abgelehnt: "rejected", verlauf: "recent", einstellungen: "settings" };
 const TAB_SLUG = Object.fromEntries(Object.entries(TABS).map(([k, v]) => [v, k]));
 state.tab = "hits";
 
