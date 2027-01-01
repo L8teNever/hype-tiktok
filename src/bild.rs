@@ -284,9 +284,13 @@ höchstens 2, je Abschnitt mind. 4 s, nie in den ersten 4 s. Nur nutzen, wenn ei
 im Zweifel lieber etwas früher wechseln (zu spät verpasst die Szene). Oben im \"bild\" steht das Layout vom Anfang. \
 \"untertitel_im_bild\" = true, wenn der Streamer schon eigene Untertitel/Live-Captions ins Bild eingeblendet hat \
 (gesprochener Text als Schrift, meist unten) – dann blenden wir keine zweiten ein; sonst false. \
-\"spoiler\" = true, wenn der Clip Wichtiges aus der Handlung eines Spiels, Films oder einer Serie verrät (Ende, Wendung, \
-Tod einer Figur, Endgegner, große Enthüllung), worüber sich jemand ärgern würde, der es noch nicht gespielt/gesehen hat – \
-dann kommt eine Spoiler-Warnung vor das Video. Normales Gameplay, Multiplayer, Reaktionen, Alltag = false; im Zweifel false. \
+\"spoiler\" = true NUR, wenn der Clip selbst einen echten Handlungs-Spoiler zeigt oder ausspricht: eine Serie, ein Film, ein Anime \
+oder ein Spiel mit Geschichte, und daraus ein konkretes Ereignis der Handlung (Ende, Wendung, Tod einer Figur, wer der Täter/Verräter ist, \
+große Enthüllung), worüber sich jemand ärgern würde, der es noch nicht gesehen/gespielt hat – dann kommt eine Spoiler-Warnung vor das Video. \
+Dazu gehört \"spoiler_werk\" = der Name des Werks (z. B. \"Stranger Things\"); kannst du das Werk nicht benennen, ist es kein Spoiler. \
+Kein Spoiler (false): normales Gameplay, Kämpfe und Bossgegner ohne Handlung, Multiplayer- und Online-Spiele, Horror-Schreckmomente, \
+Fails, Reaktionen, Gespräche, Alltag, Trailer, Sport, und wenn nur über ein Werk geredet wird, ohne etwas aus der Handlung zu verraten. \
+Das Wort Spoiler im Titel oder vom Streamer gesagt reicht allein nicht. Die allermeisten Clips sind false; im Zweifel false. \
 \"hook\" = kurzer Text, der in den ersten Sekunden groß oben im Video steht und zum Weiterschauen bringt \
 (max. 6 Wörter, Sprache des Streams, locker wie auf TikTok, z. B. \"Eli hat sich eingeschissen\", \"Wie bekommt man so Angst?\", \
 \"Er hat es nicht kommen sehen\"). Neugierig machen, nicht die Pointe verraten, keine Hashtags, keine Emojis, kein reiner Clip-Titel. \
@@ -305,7 +309,7 @@ Nicht für normalen Twitch-Chat, Spielinhalte, Kanalnamen oder Geschmacksfragen;
 \"plan\" = 1 Satz, was man sieht und warum so.";
 
 pub const FORMAT: &str = "\"bild\": {\"layout\": \"ganz\"|\"zoom\"|\"geteilt\"|\"cam\", \"x\": 0-100, \"y\": 0-100, \"zoom\": 1-3.5, \
-\"cam\": {\"x\": 0-100, \"y\": 0-100, \"b\": 0-100, \"h\": 0-100} (bei geteilt/cam), \"wechsel\": [{\"ab_s\": Zahl, \"layout\": …, \"x\": …, \"y\": …, \"zoom\": …}], \"untertitel_im_bild\": true|false, \"spoiler\": true|false, \"hook\": \"…\", \"cover\": {\"text\": \"…\", \"zeit_s\": Zahl, \"x\": 0-100, \"laune\": \"schock\"|\"lachen\"|\"schiel\"|\"zu\"|\"genervt\"}, \"zensur\": [{\"x\": 0-100, \"y\": 0-100, \"b\": 0-100, \"h\": 0-100, \"von_s\": Zahl, \"bis_s\": Zahl}], \"plan\": \"…\"}";
+\"cam\": {\"x\": 0-100, \"y\": 0-100, \"b\": 0-100, \"h\": 0-100} (bei geteilt/cam), \"wechsel\": [{\"ab_s\": Zahl, \"layout\": …, \"x\": …, \"y\": …, \"zoom\": …}], \"untertitel_im_bild\": true|false, \"spoiler\": true|false, \"spoiler_werk\": \"…\", \"hook\": \"…\", \"cover\": {\"text\": \"…\", \"zeit_s\": Zahl, \"x\": 0-100, \"laune\": \"schock\"|\"lachen\"|\"schiel\"|\"zu\"|\"genervt\"}, \"zensur\": [{\"x\": 0-100, \"y\": 0-100, \"b\": 0-100, \"h\": 0-100, \"von_s\": Zahl, \"bis_s\": Zahl}], \"plan\": \"…\"}";
 
 fn num(v: &Value) -> Option<f64> {
     v.as_f64().filter(|n| n.is_finite())
@@ -345,7 +349,8 @@ pub fn parse(raw: &Value) -> Option<Bild> {
     }
     // nur echtes true zählt
     out.untertitel_im_bild = b["untertitel_im_bild"].as_bool() == Some(true);
-    out.spoiler = b["spoiler"].as_bool() == Some(true);
+    // Spoiler nur mit benanntem Werk (Serie/Film/Story-Spiel) – sonst kam die Warnung viel zu oft
+    out.spoiler = b["spoiler"].as_bool() == Some(true) && werk_genannt(&b["spoiler_werk"]);
     out.hook = hook_saeubern(b["hook"].as_str().unwrap_or(""));
     out.cover = cover_lesen(&b["cover"]);
     out.zensur = zensur_lesen(&b["zensur"]);
@@ -483,6 +488,13 @@ fn layout_lesen(b: &Value, hat_cam: bool) -> Option<(Layout, f64, f64, f64)> {
 
 /// höchstens so viele Zeichen Hook (passt in 2 Zeilen)
 pub const HOOK_MAX: usize = 48;
+
+/// Hat Sonnet zum Spoiler ein Werk genannt? Nur geprüft, nie weiterverwendet (Modelltext).
+fn werk_genannt(v: &Value) -> bool {
+    let t = v.as_str().unwrap_or("").trim().to_lowercase();
+    t.chars().filter(|c| c.is_alphanumeric()).count() >= 2
+        && !["unbekannt", "unklar", "keins", "kein", "keine", "nichts", "none", "null", "n/a", "unknown"].contains(&t.as_str())
+}
 
 /// Hook-Text ist Modelltext → nur Buchstaben, Ziffern, Leerzeichen und harmlose Satzzeichen (nichts, was ASS/ffmpeg
 /// deutet: keine { } \ ; Emojis fehlen in der Schrift), eine Zeile, am Wortende gekürzt
@@ -970,7 +982,13 @@ mod tests {
         assert!(parse(&json!({"bild": {"untertitel_im_bild": true}})).unwrap().untertitel_im_bild);
         assert!(!parse(&json!({"bild": {"untertitel_im_bild": "true"}})).unwrap().untertitel_im_bild);
         assert!(!parse(&json!({"bild": {}})).unwrap().untertitel_im_bild);
-        assert!(parse(&json!({"bild": {"spoiler": true}})).unwrap().spoiler);
+        // Spoiler: nur echtes true UND ein benanntes Werk
+        assert!(parse(&json!({"bild": {"spoiler": true, "spoiler_werk": "Stranger Things"}})).unwrap().spoiler);
+        for werk in [json!(null), json!(""), json!(" ?! "), json!("x"), json!(true), json!("unbekannt"), json!("keins")] {
+            assert!(!parse(&json!({"bild": {"spoiler": true, "spoiler_werk": werk}})).unwrap().spoiler, "{werk}");
+        }
+        assert!(!parse(&json!({"bild": {"spoiler": true}})).unwrap().spoiler);
+        assert!(!parse(&json!({"bild": {"spoiler_werk": "Stranger Things"}})).unwrap().spoiler);
         assert!(!parse(&json!({"bild": {"spoiler": "true"}})).unwrap().spoiler && !parse(&json!({"bild": {}})).unwrap().spoiler);
         // Hook: Modelltext gesäubert
         assert_eq!(parse(&json!({"bild": {"hook": "Eli hat sich {\\an8}eingeschissen 💀\n#fail"}})).unwrap().hook, "Eli hat sich an8eingeschissen fail");
