@@ -42,6 +42,10 @@
   Offset nur ±30 s genau), Antwort `schnitt{von_s,bis_s}` relativ zum Fenster → `parse_cut` prüft (5–180 s, im Fenster)
   → `Verdict.schnitt` (absolute VOD-Sekunden). Worker lädt dann den Abschnitt (`download_vod`), Rückfall Clip.
   `schnitt`/`gesehen` vom Modell werden verworfen, nur Code setzt sie. video_id nur Ziffern.
+- Strenge Auswahl (Wunsch des Nutzers: lieber wenige, richtig gute Videos): Prompt-Block `STRENG` im Sonnet-System (beide Blicke) – Treffer nur,
+  wenn ein Fremder den Clip ohne Stream-Kontext versteht, es eine klare Pointe gibt und er ihn zu Ende schauen würde; Zweifel = nein.
+  Zusätzlich im Code: `zu_schwach` macht aus jedem Ja mit `score` < `MIN_SCORE` (8) ein Nein („Aussortiert: nicht stark genug …“, kein 2. Blick).
+  Die Einstellung `criteria` (vom Nutzer änderbar) bleibt daneben bestehen.
 - Nacktheit (auch Spielfiguren/Avatare) verstößt gegen TikTok-Richtlinien: Sonnet meldet `nacktheit` (Prompt `NUDITY`),
   `reject_nudity` macht daraus immer „kein Treffer“ (kein 2. Blick, kein Schnitt; im VOD-Ausschnitt → ganz verwerfen).
   Haiku sortiert eindeutige Titel schon vorher aus.
