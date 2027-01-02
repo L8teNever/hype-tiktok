@@ -302,7 +302,9 @@ async function meldung(page) {
   const e = page.getByText(FEHLER_TEXT).first();
   if (!(await e.isVisible().catch(() => false))) return;
   const t = (await e.innerText().catch(() => "")).slice(0, 160);
-  throw new Fehler(/limit/i.test(t) ? "limit" : "hochladen", "YouTube meldet: " + t);
+  // „Verarbeitung abgebrochen“ zeigt das Studio auch beim Tageslimit (die Limit-Meldung kommt teils erst viel später):
+  // wie das Limit behandeln – Pause statt sofort das nächste Video, sonst lösen die Versuche das Limit immer neu aus.
+  throw new Fehler(/limit|abandoned|abgebrochen/i.test(t) ? "limit" : "hochladen", "YouTube meldet: " + t);
 }
 
 async function gewaehlt(radio) {
